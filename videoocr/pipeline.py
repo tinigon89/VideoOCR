@@ -15,7 +15,7 @@ from . import audio as audio_mod
 from . import chinese, cleaner, gpu, transcript
 from .config import DEFAULT_ZH_PROMPT, Settings, resolve_model_dir
 from .document import DocInfo, render_docx, title_from_filename
-from .editor import DocLayout, DocumentEditor, DocSummary
+from .editor import DocumentEditor
 from .scanner import (
     DocJob,
     Job,
@@ -695,7 +695,7 @@ def _make_document(
     index: int,
     start: float,
 ) -> int:
-    """Biên tập bản chép lời, tóm tắt, rồi ghi .docx. Trả về số đoạn văn.
+    """Biên tập bản chép lời, tóm tắt, dàn trang, rồi ghi .docx. Trả về số đoạn văn.
 
     ``start`` là phần tiến độ của file đã dùng cho bước nhận dạng; phần còn lại
     chia cho biên tập và tóm tắt.
@@ -711,33 +711,34 @@ def _make_document(
         emit(Event(kind="stage", stage=name, index=index, path=job.video,
                    mode="docx", message=message))
 
+    # Bài ngắn: một lượt AI làm cả biên tập, tóm tắt và dàn trang. Bài dài: biên
+    # tập từng phần, rồi một lượt chung cho tóm tắt và dàn trang (bước 5).
+    want_summary, want_layout = settings.doc_summary, settings.doc_magazine
+    extras_sent = []
+
+    def before_extras() -> None:
+        extras_sent.append(True)
+        progress(0.8)
+        if want_summary:
+            stage("summary", "AI đang tóm tắt ý chính và dàn trang…" if want_layout
+                  else "AI đang tóm tắt ý chính…")
+        else:
+            stage("edit", "AI đang dàn trang: chia mục, chọn câu trích…")
+
     stage("edit", f"AI đang biên tập {len(lines)} câu…")
-    paragraphs = editor.edit(
-        lines, log=log, should_cancel=cancel.is_set,
-        on_progress=lambda done, total: progress(0.75 * done / total))
+    paragraphs, summary, layout = editor.edit_full(
+        lines, summary=want_summary, layout=want_layout, log=log,
+        should_cancel=cancel.is_set,
+        on_progress=lambda done, total: progress(0.75 * done / total),
+        on_extras=before_extras)
     if cancel.is_set():
         raise Cancelled()
     if not paragraphs:
         raise TranslationError("AI không trả về đoạn văn nào.")
-
-    # Dàn trang tạp chí thuộc bước 4: AI chia mục, chọn câu trích. Hỏng thì vẫn
-    # ra file - chỉ là không có tiêu đề mục và câu trích.
-    layout: DocLayout | None = None
-    if settings.doc_magazine:
-        stage("edit", "AI đang dàn trang: chia mục, chọn câu trích…")
-        try:
-            layout = editor.layout(paragraphs, log=log)
-        except TranslationError as exc:
-            log(f"Không dàn trang được ({exc}), vẫn xuất file nhưng không chia mục.", "warn")
-        if layout is not None and (layout.headings or layout.quotes):
-            log(f"Dàn trang: {len(layout.headings)} mục, {len(layout.quotes)} câu trích.",
-                "info")
-    progress(0.82)
-
-    summary: DocSummary | None = None
-    if settings.doc_summary:
-        stage("summary", "Đang tóm tắt ý chính…")
-        summary = editor.summarize(paragraphs, log=log)
+    if want_summary and not extras_sent:
+        stage("summary", "Đã tóm tắt cùng lượt biên tập.")
+    if layout is not None and (layout.headings or layout.quotes):
+        log(f"Dàn trang: {len(layout.headings)} mục, {len(layout.quotes)} câu trích.", "info")
     progress(0.95)
 
     stage("docx", f"Đang ghi {job.docx.name}…")

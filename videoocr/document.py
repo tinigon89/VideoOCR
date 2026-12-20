@@ -48,6 +48,7 @@ RULE_HEX = "C5D1CE"
 PAGE_W, PAGE_H = 21.0, 29.7
 MARGIN_X = 2.2                           # lề trái = lề phải; điện thoại thu cả trang
                                          # cho vừa màn hình, lề hẹp thì chữ to hơn
+PARAGRAPH_GAP = 8                        # pt giữa hai đoạn
 QUOTE_INDENT = 1.0                       # câu trích thụt vào hai bên
 QUOTE_MIN_PARAGRAPHS = 4
 
@@ -193,13 +194,15 @@ def _styles(document, magazine: bool) -> None:
         normal.font.size = Pt(BODY_SIZE)
         fmt.line_spacing_rule = WD_LINE_SPACING.MULTIPLE
         fmt.line_spacing = BODY_SPACING
-        fmt.space_after = Pt(0)
+        # Tách đoạn bằng khoảng trống, không thụt đầu dòng: lối sách báo (đoạn đầu
+        # mục không thụt, đoạn sau thụt) trông như canh lề lệch, nhất là trên điện thoại.
+        fmt.space_after = Pt(PARAGRAPH_GAP)
     else:
         # Kiểu đơn giản: một cột rộng, chữ to hơn, cách đoạn rõ.
         normal.font.size = Pt(12)
         fmt.line_spacing_rule = WD_LINE_SPACING.MULTIPLE
         fmt.line_spacing = 1.4
-        fmt.space_after = Pt(6)
+        fmt.space_after = Pt(PARAGRAPH_GAP)
 
     title = styles["Title"]
     _strip_borders(title)
@@ -316,8 +319,9 @@ def _place_quotes(paragraphs: list[str], quotes: list[str], avoid=()) -> dict[in
     count = len(paragraphs)
     placed: dict[int, str] = {}
     for slot, quote in zip(_quote_slots(count, len(quotes), avoid), quotes):
+        # Không phân biệt hoa thường: câu trích lấy giữa câu được viết hoa chữ đầu.
         source = next((i for i, text in enumerate(paragraphs)
-                       if quote in " ".join(text.split())), None)
+                       if quote.lower() in " ".join(text.split()).lower()), None)
         candidates = [slot] + [slot + d * sign for d in range(1, count) for sign in (1, -1)]
         for spot in candidates:
             if not 1 <= spot < count or spot in avoid or spot in placed:
@@ -341,27 +345,19 @@ def _body(document, paragraphs: list[str], layout: DocLayout | None, magazine: b
         for text in paragraphs:
             last = document.add_paragraph(text)
             last.paragraph_format.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
-            last.paragraph_format.first_line_indent = Cm(0.8)
         return last
 
     layout = layout or DocLayout()
     headings = layout.headings
     slots = _place_quotes(paragraphs, layout.quotes, avoid=headings)
-    indent_next = False
     last = None
     for index, text in enumerate(paragraphs):
         if index in headings:
             _section_heading(document, headings[index])
-            indent_next = False
         last = document.add_paragraph(text)
-        fmt = last.paragraph_format
-        fmt.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
-        # Lối sách báo: đoạn mở đầu, đoạn đầu mục và đoạn sau câu trích không thụt dòng.
-        fmt.first_line_indent = Cm(0.5) if indent_next else None
-        indent_next = True
+        last.paragraph_format.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
         if index + 1 in slots:
             _pull_quote(document, slots[index + 1])
-            indent_next = False
     return last
 
 

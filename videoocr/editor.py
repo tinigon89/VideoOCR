@@ -63,10 +63,18 @@ Tuyệt đối không:
 - Đổi cách xưng hô, đổi giọng điệu, làm nhẹ hay làm nặng ý của người nói.
 Giữ nguyên lời người nói, kể cả khi bạn không đồng tình với nội dung.
 {notes}{context}{retry}
-Trả về JSON có trường "doan" là danh sách các đoạn văn theo đúng thứ tự.
+Trả về JSON có trường "doan" là danh sách các đoạn văn theo đúng thứ tự.{extra}
 
 Bản chép lời (JSON):
 {payload}"""
+
+# Bài ngắn: cùng lượt biên tập, nhờ AI tóm tắt và dàn trang luôn - một lần gọi thay
+# vì ba. Các trường thêm nằm riêng, không đụng vào "doan".
+EDIT_EXTRA_TEMPLATE = """
+
+Biên tập xong, đọc lại CHÍNH các đoạn trong "doan" và thêm vào JSON (các trường này \
+nằm riêng, không chèn gì vào "doan"):
+{tasks}"""
 
 NOTES_TEMPLATE = """
 Ghi chú của người dùng (tên riêng, thuật ngữ, cách viết đúng):
@@ -89,18 +97,12 @@ EDIT_SCHEMA = {
     "required": ["doan"],
 }
 
-SUMMARY_PROMPT = """Đọc văn bản dưới đây (chép lời từ một video) và viết phần tóm tắt \
-bằng tiếng Việt, CHỈ dựa vào nội dung có trong văn bản, không thêm hiểu biết bên ngoài, \
-không nhận xét hay đánh giá.
-
-Trả về JSON:
-- "tieu_de": tiêu đề ngắn (tối đa 12 chữ) nói đúng chủ đề chính, không giật tít, \
-không dấu ngoặc kép.
+SUMMARY_TASK = """- "tieu_de": tiêu đề ngắn (tối đa 12 chữ) nói đúng chủ đề chính, không \
+giật tít, không dấu ngoặc kép.
 - "tong_quan": 2 đến 4 câu nói bài nói này về điều gì.
 - "y_chinh": 3 đến 8 ý chính, mỗi ý là một câu trọn vẹn, theo thứ tự xuất hiện.
-{notes}
-Văn bản:
-{text}"""
+Tóm tắt CHỈ dựa vào nội dung có trong bài, không thêm hiểu biết bên ngoài, không nhận \
+xét hay đánh giá."""
 
 SUMMARY_SCHEMA = {
     "type": "OBJECT",
@@ -112,18 +114,26 @@ SUMMARY_SCHEMA = {
     "required": ["tieu_de", "tong_quan", "y_chinh"],
 }
 
-LAYOUT_PROMPT = """Bạn là biên tập viên dàn trang tạp chí. Dưới đây là một bài đã chia \
-đoạn, mỗi đoạn có số thứ tự. KHÔNG sửa chữ nào trong bài. Hãy:
+LAYOUT_TASK = """- "muc": chia bài thành các mục theo những chủ đề lớn, mỗi mục ít nhất \
+{min_gap} đoạn, tối đa {max_sections} mục. Phần mở bài không cần tiêu đề, nên mục đầu tiên \
+bắt đầu từ đoạn số 1 trở đi. Mỗi mục có "tu_doan" (số thứ tự đoạn mở đầu mục, {numbering}) \
+và "tieu_de": tiêu đề ngắn tối đa 8 chữ, dùng chính từ ngữ có trong bài, nói đúng nội dung \
+mục, không giật tít, không thêm ý mới, không dấu chấm cuối. Bài ngắn, ít chủ đề thì trả ít \
+mục hoặc không mục nào.
+- "trich_dan": 1 đến 2 câu đắt giá nhất để in to làm câu trích nổi bật, CHÉP NGUYÊN VĂN \
+từng chữ một câu có trong bài (dài 8 đến 35 chữ), không sửa, không ghép hai câu."""
 
-1. Chia bài thành các mục theo những chủ đề lớn, mỗi mục ít nhất {min_gap} đoạn, tối đa \
-{max_sections} mục. Phần mở bài không cần tiêu đề, nên mục đầu tiên có tiêu đề bắt đầu từ \
-đoạn số 1 trở đi. Với mỗi mục cho "tu_doan" (số đoạn mở đầu mục) và "tieu_de": tiêu đề \
-ngắn tối đa 8 chữ, dùng chính từ ngữ có trong bài, nói đúng nội dung mục, không giật tít, \
-không thêm ý mới, không dấu chấm cuối. Bài ngắn, ít chủ đề thì trả ít mục hoặc không mục nào.
-2. "trich_dan": 1 đến 2 câu đắt giá nhất để in to làm câu trích nổi bật, CHÉP NGUYÊN VĂN \
-từng chữ một câu có trong bài (dài 8 đến 35 chữ), không sửa, không ghép hai câu.
+NUMBER_IN_EDIT = 'đếm từ 0 theo danh sách "doan" bạn trả về'
+NUMBER_IN_PAYLOAD = 'chính là trường "so" của đoạn đó'
+
+# Bài dài đã biên tập từng phần: một lượt chung cho tóm tắt và dàn trang.
+EXTRAS_PROMPT = """Bạn là biên tập viên tạp chí. Dưới đây là một bài chép lời từ video, \
+đã biên tập và chia đoạn, mỗi đoạn có số thứ tự "so". KHÔNG sửa chữ nào trong bài.
+
+Trả về JSON:
+{tasks}
 {notes}
-Bài (JSON, "so" là số thứ tự đoạn):
+Bài (JSON):
 {payload}"""
 
 LAYOUT_SCHEMA = {
@@ -156,6 +166,52 @@ QUOTE_MIN_CHARS = 30
 QUOTE_MAX_CHARS = 240
 QUOTE_LIMIT = 2
 _QUOTE_MARKS = "\"'“”‘’«»"
+
+
+def _schema(edit: bool, summary: bool, layout: bool) -> dict:
+    """Ghép schema JSON cho đúng những phần cần hỏi trong một lượt."""
+    properties: dict = {}
+    required: list[str] = []
+    for wanted, part in ((edit, EDIT_SCHEMA), (summary, SUMMARY_SCHEMA),
+                         (layout, LAYOUT_SCHEMA)):
+        if wanted:
+            properties.update(part["properties"])
+            required += part["required"]
+    return {"type": "OBJECT", "properties": properties, "required": required}
+
+
+def _tasks(summary: bool, layout: bool, numbering: str) -> str:
+    parts = []
+    if summary:
+        parts.append(SUMMARY_TASK)
+    if layout:
+        parts.append(LAYOUT_TASK.format(min_gap=SECTION_MIN_GAP, max_sections=SECTION_MAX,
+                                        numbering=numbering))
+    return "\n".join(parts)
+
+
+def _read_paragraphs(data: dict) -> list[str]:
+    paragraphs = [" ".join(str(p).split()) for p in data.get("doan", [])]
+    return [p for p in paragraphs if p]
+
+
+def _read_summary(data: dict) -> DocSummary:
+    title = " ".join(str(data.get("tieu_de", "")).split()).strip("\"'“”")
+    points = [" ".join(str(p).split()) for p in data.get("y_chinh", [])]
+    return DocSummary(
+        title=title,
+        overview=" ".join(str(data.get("tong_quan", "")).split()),
+        points=[p for p in points if p],
+    )
+
+
+def _read_layout(data: dict, paragraphs: list[str]) -> DocLayout:
+    if len(paragraphs) < LAYOUT_MIN_PARAGRAPHS:
+        return DocLayout()
+    return DocLayout(
+        headings=clean_headings(data.get("muc"), len(paragraphs)),
+        quotes=verbatim_quotes(data.get("trich_dan"), paragraphs),
+    )
 
 
 @dataclass
@@ -195,19 +251,45 @@ def clean_headings(sections, count: int) -> dict[int, str]:
     return picked
 
 
+_PUNCTUATION = _QUOTE_MARKS + ".,;:!?…()[]-–—"
+
+
+def _word(token: str) -> str:
+    return token.strip(_PUNCTUATION).lower()
+
+
+def _find_span(quote: str, text: str) -> str | None:
+    """Đoạn chữ trong bài trùng từng chữ với câu trích, bỏ qua dấu câu và hoa thường.
+
+    Trả về chính đoạn chữ lấy từ bài - dấu câu, chữ hoa đúng như trong bài.
+    """
+    wanted = [w for w in (_word(t) for t in quote.split()) if w]
+    if not wanted:
+        return None
+    tokens = [m for m in re.finditer(r"\S+", text) if _word(m.group())]
+    words = [_word(m.group()) for m in tokens]
+    for start in range(len(words) - len(wanted) + 1):
+        if words[start:start + len(wanted)] == wanted:
+            span = text[tokens[start].start():tokens[start + len(wanted) - 1].end()]
+            span = span.strip(_QUOTE_MARKS + " ").rstrip(",;:–—- ")
+            return span[:1].upper() + span[1:]
+    return None
+
+
 def verbatim_quotes(candidates, paragraphs: list[str]) -> list[str]:
     """Chỉ giữ câu trích có nguyên văn trong bài.
 
     Câu trích in to giữa trang, người đọc sẽ tin đó là lời người nói - nên AI
-    chép sai một chữ cũng bỏ, không sửa hộ.
+    chép sai một chữ cũng bỏ, không sửa hộ. Chỉ bỏ qua dấu câu và hoa thường
+    (AI hay chép "," thành ";"), rồi in đúng đoạn chữ lấy từ bài.
     """
     text = " ".join(" ".join(paragraphs).split())
     kept: list[str] = []
     for candidate in candidates or []:
-        quote = " ".join(str(candidate).split()).strip(_QUOTE_MARKS + " ")
-        if not QUOTE_MIN_CHARS <= len(quote) <= QUOTE_MAX_CHARS:
+        quote = _find_span(" ".join(str(candidate).split()), text)
+        if quote is None or not QUOTE_MIN_CHARS <= len(quote) <= QUOTE_MAX_CHARS:
             continue
-        if quote in text and quote not in kept:
+        if quote not in kept:
             kept.append(quote)
         if len(kept) == QUOTE_LIMIT:
             break
@@ -311,41 +393,59 @@ class DocumentEditor:
     def _notes_block(self) -> str:
         return NOTES_TEMPLATE.format(notes=self.notes) if self.notes else ""
 
-    def _ask(self, lines: list[str], previous: str, problem: str | None,
-             log: Log) -> list[str]:
+    def _ask_data(self, lines: list[str], previous: str, problem: str | None, log: Log,
+                  summary: bool = False, layout: bool = False) -> dict:
+        extra = ""
+        if summary or layout:
+            extra = EDIT_EXTRA_TEMPLATE.format(tasks=_tasks(summary, layout, NUMBER_IN_EDIT))
         prompt = EDIT_PROMPT.format(
             notes=self._notes_block(),
             context=CONTEXT_TEMPLATE.format(previous=previous) if previous else "",
             retry=RETRY_TEMPLATE.format(problem=problem) if problem else "",
+            extra=extra,
             payload=json.dumps(lines, ensure_ascii=False),
         )
-        raw = self.client._call(prompt, log, schema=EDIT_SCHEMA, temperature=0.1)
+        raw = self.client._call(prompt, log, schema=_schema(True, summary, layout),
+                                temperature=0.1)
         try:
             data = json.loads(raw)
         except ValueError as exc:
             raise ResponseTruncated("AI trả về JSON hỏng.") from exc
-        paragraphs = [" ".join(str(p).split()) for p in data.get("doan", [])]
-        return [p for p in paragraphs if p]
+        return data if isinstance(data, dict) else {}
+
+    def _ask(self, lines: list[str], previous: str, problem: str | None,
+             log: Log) -> list[str]:
+        return _read_paragraphs(self._ask_data(lines, previous, problem, log))
 
     def _edit_chunk(self, lines: list[str], previous: str, log: Log,
                     label: str) -> list[str]:
         """Biên tập một phần, kiểm tra lại, gửi lại một lần nếu sửa quá tay."""
+        return self._checked(lines, previous, log, label)[0]
+
+    def _checked(self, lines: list[str], previous: str, log: Log, label: str,
+                 summary: bool = False, layout: bool = False) -> tuple[list[str], dict | None]:
+        """Gửi đi rồi so với bản gốc; trả về các đoạn và nguyên JSON AI trả về.
+
+        AI sửa quá tay hai lần thì giữ bản chép lời, và JSON là None - phần tóm
+        tắt, dàn trang đi kèm (nếu có hỏi) không còn khớp với các đoạn nữa.
+        """
         original = " ".join(lines)
         words = len(_plain(original))
         problem: str | None = None
         for attempt in range(2):
-            paragraphs = self._ask(lines, previous, problem, log)
+            data = self._ask_data(lines, previous, problem, log, summary, layout)
+            paragraphs = _read_paragraphs(data)
             added, dropped = fidelity(original, " ".join(paragraphs))
             problem = _problem(added, dropped, words)
             if problem is None:
-                return paragraphs
+                return paragraphs, data
             if attempt == 0:
                 self.report.retried += 1
                 log(f"{label}: AI {problem}, gửi lại với yêu cầu chặt hơn.", "warn")
 
         self.report.kept_raw += 1
         log(f"{label}: AI vẫn {problem}. Giữ nguyên bản chép lời cho phần này.", "warn")
-        return plain_paragraphs(lines)
+        return plain_paragraphs(lines), None
 
     def _edit_adaptive(self, lines: list[str], previous: str, log: Log,
                        label: str) -> list[str]:
@@ -380,62 +480,122 @@ class DocumentEditor:
                 on_progress(number, len(chunks))
         return paragraphs
 
-    def summarize(self, paragraphs: list[str], log: Log | None = None) -> DocSummary:
+    def edit_full(self, lines: list[str], summary: bool, layout: bool,
+                  log: Log | None = None,
+                  on_progress: Callable[[int, int], None] | None = None,
+                  should_cancel: Callable[[], bool] | None = None,
+                  on_extras: Callable[[], None] | None = None,
+                  ) -> tuple[list[str], DocSummary | None, DocLayout | None]:
+        """Biên tập, tóm tắt, dàn trang với ít lượt gọi AI nhất.
+
+        Bài gọn trong một phần: một lượt làm cả ba. Bài dài: biên tập từng phần,
+        rồi một lượt chung cho tóm tắt và dàn trang. Lượt gộp bị cụt hay sửa quá
+        tay thì quay về gửi riêng. ``on_extras`` được gọi ngay trước lượt riêng
+        cho tóm tắt, dàn trang (nếu cần tới lượt đó).
+
+        Tóm tắt hỏng thì báo lỗi như trước; dàn trang hỏng thì chỉ cảnh báo. Lượt
+        chung cho cả hai mà hỏng thì hỏi lại riêng phần tóm tắt.
+        """
         log = log or (lambda message, level: None)
-        text = "\n\n".join(paragraphs)
-        if len(text) > SUMMARY_MAX_CHARS:
-            text = text[:SUMMARY_MAX_CHARS]
-            log("Văn bản quá dài, chỉ gửi phần đầu để tóm tắt.", "warn")
+        paragraphs: list[str] | None = None
+        data: dict | None = None
+        chunks = chunk_lines(lines, self.chunk_chars or CHUNK_CHARS)
+        if (summary or layout) and len(chunks) == 1:
+            try:
+                paragraphs, data = self._checked(lines, "", log, "Biên tập", summary, layout)
+            except ResponseTruncated:
+                log("Một lượt không đủ chỗ cho cả biên tập lẫn tóm tắt, gửi riêng từng việc.",
+                    "warn")
+            else:
+                self.report.chunks += 1
+                if on_progress is not None:
+                    on_progress(1, 1)
+        if paragraphs is None:
+            paragraphs = self.edit(lines, log, on_progress, should_cancel)
+        if not paragraphs or not (summary or layout) or (should_cancel and should_cancel()):
+            return paragraphs, None, None
 
-        prompt = SUMMARY_PROMPT.format(notes=self._notes_block(), text=text)
-        raw = self.client._call(prompt, log, schema=SUMMARY_SCHEMA, temperature=0.2)
-        try:
-            data = json.loads(raw)
-        except ValueError as exc:
-            raise TranslationError("AI trả về phần tóm tắt hỏng.") from exc
+        got_summary = _read_summary(data) if data is not None and summary else None
+        got_layout = _read_layout(data, paragraphs) if data is not None and layout else None
+        need_summary = summary and (got_summary is None
+                                    or not (got_summary.overview or got_summary.points))
+        need_layout = layout and got_layout is None
+        if need_summary or need_layout:
+            if on_extras is not None:
+                on_extras()
+            try:
+                extra_summary, extra_layout = self.extras(paragraphs, need_summary,
+                                                          need_layout, log)
+            except TranslationError as exc:
+                if need_summary and not need_layout:
+                    raise
+                log(f"Không dàn trang được ({exc}), vẫn xuất file nhưng không chia mục.",
+                    "warn")
+                extra_summary, extra_layout = None, None
+                if need_summary:
+                    # Hỏng khi hỏi gộp: hỏi riêng phần tóm tắt, bỏ dàn trang.
+                    extra_summary = self.extras(paragraphs, True, False, log)[0]
+            if need_summary:
+                got_summary = extra_summary
+            if need_layout:
+                got_layout = extra_layout
+        return paragraphs, got_summary, got_layout
 
-        title = " ".join(str(data.get("tieu_de", "")).split()).strip("\"'“”")
-        points = [" ".join(str(p).split()) for p in data.get("y_chinh", [])]
-        return DocSummary(
-            title=title,
-            overview=" ".join(str(data.get("tong_quan", "")).split()),
-            points=[p for p in points if p],
-        )
-
-    def layout(self, paragraphs: list[str], log: Log | None = None) -> DocLayout:
-        """Nhờ AI chia mục và chọn câu trích để dàn trang kiểu tạp chí.
+    def extras(self, paragraphs: list[str], summary: bool = True, layout: bool = True,
+               log: Log | None = None) -> tuple[DocSummary | None, DocLayout | None]:
+        """Một lượt cho tóm tắt và dàn trang trên bài đã biên tập.
 
         AI chỉ được đặt tiêu đề mục và chỉ ra câu trích; chữ trong bài không đổi.
         Câu trích sai một chữ so với bài là bỏ. Gửi cả bài mà vẫn quá dài với model
         (thường là model chạy trên máy) thì gửi lại phần đầu mỗi đoạn.
         """
         log = log or (lambda message, level: None)
-        if len(paragraphs) < LAYOUT_MIN_PARAGRAPHS:
-            return DocLayout()
+        layout = layout and len(paragraphs) >= LAYOUT_MIN_PARAGRAPHS
+        if not (summary or layout):
+            return None, None
 
         def ask(preview: bool) -> dict:
-            items = [{"so": index, "doan": text[:PREVIEW_CHARS] if preview else text}
-                     for index, text in enumerate(paragraphs)]
-            prompt = LAYOUT_PROMPT.format(
-                min_gap=SECTION_MIN_GAP, max_sections=SECTION_MAX,
+            items, total = [], 0
+            for index, text in enumerate(paragraphs):
+                text = text[:PREVIEW_CHARS] if preview else text
+                total += len(text)
+                if total > SUMMARY_MAX_CHARS and items:
+                    log("Văn bản quá dài, chỉ gửi phần đầu để tóm tắt.", "warn")
+                    break
+                items.append({"so": index, "doan": text})
+            prompt = EXTRAS_PROMPT.format(
+                tasks=_tasks(summary, layout, NUMBER_IN_PAYLOAD),
                 notes=self._notes_block(),
                 payload=json.dumps(items, ensure_ascii=False))
-            raw = self.client._call(prompt, log, schema=LAYOUT_SCHEMA, temperature=0.2)
+            raw = self.client._call(prompt, log, schema=_schema(False, summary, layout),
+                                    temperature=0.2)
             try:
-                return json.loads(raw)
+                data = json.loads(raw)
             except ValueError as exc:
-                raise ResponseTruncated("AI trả về phần dàn trang hỏng.") from exc
+                raise ResponseTruncated("AI trả về JSON hỏng.") from exc
+            return data if isinstance(data, dict) else {}
 
-        preview = sum(len(p) for p in paragraphs) > LAYOUT_MAX_CHARS
+        # Chỉ dàn trang mà bài quá dài: gửi phần đầu mỗi đoạn là đủ để chia mục.
+        preview = not summary and sum(len(p) for p in paragraphs) > LAYOUT_MAX_CHARS
         try:
             data = ask(preview)
         except ResponseTruncated:
             if preview:
-                raise TranslationError("Bài quá dài để AI dàn trang.")
-            log("Bài dài quá với model, gửi lại phần đầu mỗi đoạn để dàn trang.", "warn")
-            data = ask(True)
+                raise TranslationError("Bài quá dài để AI tóm tắt, dàn trang.")
+            log("Bài dài quá với model, gửi lại phần đầu mỗi đoạn.", "warn")
+            try:
+                data = ask(True)
+            except ResponseTruncated as exc:
+                raise TranslationError("Bài quá dài để AI tóm tắt, dàn trang.") from exc
 
-        return DocLayout(
-            headings=clean_headings(data.get("muc"), len(paragraphs)),
-            quotes=verbatim_quotes(data.get("trich_dan"), paragraphs),
-        )
+        return (_read_summary(data) if summary else None,
+                _read_layout(data, paragraphs) if layout else None)
+
+    def summarize(self, paragraphs: list[str], log: Log | None = None) -> DocSummary:
+        return self.extras(paragraphs, summary=True, layout=False, log=log)[0]
+
+    def layout(self, paragraphs: list[str], log: Log | None = None) -> DocLayout:
+        """Chỉ chia mục và chọn câu trích."""
+        if len(paragraphs) < LAYOUT_MIN_PARAGRAPHS:
+            return DocLayout()
+        return self.extras(paragraphs, summary=False, layout=True, log=log)[1]

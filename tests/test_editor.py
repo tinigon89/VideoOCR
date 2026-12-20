@@ -211,3 +211,123 @@ class TestLayout:
         layout = DocumentEditor(Client()).layout(body)
         assert layout.headings == {3: "Phần sau"}
         assert len(prompts[1]) < len(prompts[0])
+
+
+class TestOneCall:
+    """Bài ngắn: biên tập, tóm tắt, dàn trang trong một lượt; bài dài: thêm một lượt chung."""
+
+    SHORT = ["Câu số %d của bài nói này khá dài để đủ chữ." % n for n in range(1, 9)]
+
+    @staticmethod
+    def full_answer(lines, quote=None):
+        paragraphs = [" ".join(lines[i:i + 2]) for i in range(0, len(lines), 2)]
+        return {
+            "doan": paragraphs,
+            "tieu_de": "Tiêu đề",
+            "tong_quan": "Bài nói về các câu.",
+            "y_chinh": ["Ý một."],
+            "muc": [{"tu_doan": 2, "tieu_de": "Phần sau"}],
+            "trich_dan": [quote or lines[2]],
+        }
+
+    def test_short_text_takes_one_call(self, gemini):
+        schemas = []
+
+        def answer(prompt, schema):
+            schemas.append(schema)
+            return self.full_answer(lines_in(prompt))
+
+        fake = gemini(answer)
+        paragraphs, summary, layout = make_editor().edit_full(self.SHORT, True, True)
+        assert len(fake.prompts) == 1
+        assert set(schemas[0]["properties"]) == {"doan", "tieu_de", "tong_quan", "y_chinh",
+                                                 "muc", "trich_dan"}
+        assert len(paragraphs) == 4
+        assert summary.title == "Tiêu đề" and summary.points == ["Ý một."]
+        assert layout.headings == {2: "Phần sau"}
+        assert layout.quotes == [self.SHORT[2]]
+
+    def test_only_asks_for_what_is_wanted(self, gemini):
+        schemas = []
+        gemini(lambda prompt, schema: schemas.append(schema) or self.full_answer(lines_in(prompt)))
+        _, summary, layout = make_editor().edit_full(self.SHORT, True, False)
+        assert "muc" not in schemas[0]["properties"] and layout is None
+        assert summary.title == "Tiêu đề"
+
+    def test_long_text_edits_in_parts_then_one_shared_call(self, gemini, monkeypatch):
+        monkeypatch.setattr(editor, "CHUNK_CHARS", 150)
+        kinds = []
+
+        def answer(prompt, schema):
+            if "doan" in schema["properties"]:
+                kinds.append("edit")
+                return {"doan": lines_in(prompt)}
+            kinds.append("extras")
+            return {"tieu_de": "T", "tong_quan": "O.", "y_chinh": ["Ý."],
+                    "muc": [{"tu_doan": 3, "tieu_de": "Mục"}], "trich_dan": []}
+
+        gemini(answer)
+        extras_called = []
+        paragraphs, summary, layout = make_editor().edit_full(
+            self.SHORT, True, True, on_extras=lambda: extras_called.append(1))
+        assert kinds.count("extras") == 1 and kinds[-1] == "extras"
+        assert kinds.count("edit") > 1
+        assert extras_called == [1]
+        assert summary.title == "T" and layout.headings == {3: "Mục"}
+
+    def test_rewritten_text_falls_back_to_raw_and_separate_call(self, gemini):
+        kinds = []
+
+        def answer(prompt, schema):
+            if "doan" in schema["properties"]:
+                kinds.append("edit")
+                bad = self.full_answer(lines_in(prompt))
+                bad["doan"] = ["Một đoạn tóm lược hoàn toàn khác bản gốc."]
+                return bad
+            kinds.append("extras")
+            return {"tieu_de": "Riêng", "tong_quan": "O.", "y_chinh": ["Ý."]}
+
+        gemini(answer)
+        ed = make_editor()
+        paragraphs, summary, layout = ed.edit_full(self.SHORT, True, False)
+        assert kinds == ["edit", "edit", "extras"]
+        assert ed.report.kept_raw == 1
+        assert summary.title == "Riêng"
+
+    def test_broken_shared_call_still_gets_summary(self, monkeypatch):
+        from videoocr.translator import ResponseTruncated
+        schemas = []
+
+        class Client:
+            def _call(self, prompt, log, schema=None, temperature=0.2):
+                schemas.append(set(schema["properties"]))
+                if "doan" in schema["properties"]:
+                    raise ResponseTruncated("cụt")          # lượt gộp quá dài
+                if "muc" in schema["properties"]:
+                    raise ResponseTruncated("cụt")          # lượt chung cũng hỏng
+                return '{"tieu_de": "T", "tong_quan": "O.", "y_chinh": ["Ý."]}'
+
+        ed = DocumentEditor(Client())
+        monkeypatch.setattr(ed, "edit", lambda lines, *a, **k: list(lines))
+        paragraphs, summary, layout = ed.edit_full(self.SHORT, True, True)
+        assert paragraphs == self.SHORT
+        assert summary.title == "T" and layout is None
+        assert schemas[-1] == {"tieu_de", "tong_quan", "y_chinh"}
+
+
+class TestVerbatimQuotes:
+    PARAS = ["Thứ năm, chỉ tình cảm trao đổi bằng giá trị mới bền vững lâu dài. Giữa người thân thì sao?",
+             "Khi giàu đến một mức độ, tiền chẳng đáng gì; lúc nghèo chẳng ai cho bạn đồng nào."]
+
+    def test_ignores_punctuation_and_case_but_prints_text_from_the_article(self):
+        quotes = editor.verbatim_quotes(
+            ["Khi giàu đến một mức độ, tiền chẳng đáng gì, lúc nghèo chẳng ai cho bạn đồng nào.",
+             "Chỉ tình cảm trao đổi bằng giá trị mới bền vững lâu dài."], self.PARAS)
+        assert quotes == [
+            "Khi giàu đến một mức độ, tiền chẳng đáng gì; lúc nghèo chẳng ai cho bạn đồng nào.",
+            "Chỉ tình cảm trao đổi bằng giá trị mới bền vững lâu dài.",
+        ]
+
+    def test_one_changed_word_is_still_rejected(self):
+        assert editor.verbatim_quotes(
+            ["Chỉ tình yêu trao đổi bằng giá trị mới bền vững lâu dài."], self.PARAS) == []

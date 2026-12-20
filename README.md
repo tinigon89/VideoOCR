@@ -260,14 +260,20 @@ vài mục theo chủ đề và đặt cho mỗi mục một tiêu đề ngắn,
 trong bài không đổi; tiêu đề mục là chữ duy nhất AI tự viết trong phần thân. Dàn
 trang hỏng thì vẫn ra file kiểu tạp chí, chỉ là không chia mục.
 
+**Gửi AI ít lượt nhất.** Bài ngắn (gọn trong một lần gửi: chừng 6000 ký tự với
+Gemini, 2500 ký tự với LLM trên máy) chỉ tốn **một lượt** cho cả biên tập, tóm tắt
+và dàn trang. Bài dài thì biên tập từng phần, rồi **một lượt chung** cho tóm tắt
+và dàn trang. Kiểm tra độ trung thành vẫn chạy như cũ: lượt gộp mà AI sửa quá tay
+hay trả lời cụt thì app tự quay về gửi riêng từng việc.
+
 - Trang đầu chỉ có tít lớn và một đường kẻ mảnh, không dòng nguồn hay ghi chú
   nào khác.
-- Phần thân **một cột**, chữ Georgia, căn đều hai bên. Đoạn đầu bài, đoạn đầu
-  mục và đoạn sau câu trích không thụt dòng; các đoạn khác thụt đầu dòng, không
-  cách dòng, như sách báo.
+- Phần thân **một cột**, chữ Georgia, căn đều hai bên. Không đoạn nào thụt đầu
+  dòng; các đoạn cách nhau một khoảng trống, nên mép trái luôn thẳng hàng.
 - **Tiêu đề mục** chen giữa bài, hiện trong khung Navigation của Word.
 - Giữa bài có 1–2 **câu trích in to**, thụt vào hai bên, kẻ một vạch dưới. Câu trích do AI chọn nhưng phải là
-  **nguyên văn** một câu trong bài: app so lại từng chữ, sai một chữ là bỏ.
+  **nguyên văn** một câu trong bài: app so lại từng chữ, sai một chữ là bỏ (chỉ
+  bỏ qua dấu câu và hoa thường, rồi in đúng đoạn chữ lấy từ bài).
   Câu trích được đặt cách xa đoạn chứa nó, để người đọc không gặp cùng một câu
   hai lần liền.
 - Chân trang có tên bài bên trái, số trang bên phải.

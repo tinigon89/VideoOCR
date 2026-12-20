@@ -482,16 +482,30 @@ class TestFormatDuration:
 
 # ===== Chế độ văn bản ======================================================
 
-class FakeEditor:
-    """Đóng thế DocumentEditor: mỗi câu thành một đoạn, tóm tắt cố định."""
+from videoocr.editor import DocumentEditor  # noqa: E402
+
+
+class FakeEditor(DocumentEditor):
+    """Đóng thế DocumentEditor: mỗi câu thành một đoạn, tóm tắt cố định.
+
+    Giữ nguyên edit_full thật để thử cách nó ghép biên tập với tóm tắt, dàn trang;
+    chỉ thay những chỗ gọi AI. Lượt gộp không trả kèm tóm tắt, nên lượt riêng
+    cho tóm tắt, dàn trang luôn chạy.
+    """
 
     def __init__(self, fail: bool = False):
+        client = type("Client", (), {"model": "gemini-gia",
+                                     "key_report": lambda self: "ok"})()
+        super().__init__(client)
         self.fail = fail
         self.seen: list[list[str]] = []
-        self.client = type("Client", (), {"model": "gemini-gia",
-                                          "key_report": lambda self: "ok"})()
-        from videoocr.editor import EditReport
-        self.report = EditReport()
+
+    def _checked(self, lines, previous, log, label, summary=False, layout=False):
+        return self.edit(lines), None
+
+    def extras(self, paragraphs, summary=True, layout=True, log=None):
+        return (self.summarize(paragraphs) if summary else None,
+                self.layout(paragraphs) if layout else None)
 
     def edit(self, lines, log=None, on_progress=None, should_cancel=None):
         self.seen.append(list(lines))
