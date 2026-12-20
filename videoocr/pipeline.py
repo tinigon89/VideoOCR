@@ -14,6 +14,7 @@ from pathlib import Path
 
 from . import audio as audio_mod
 from . import chinese, cleaner, gpu, transcript
+from . import separator as separator_mod
 from .config import DEFAULT_ZH_PROMPT, Settings, resolve_model_dir
 from .document import DocInfo, read_docx, render_docx, title_from_filename
 from .editor import DocumentEditor
@@ -43,6 +44,8 @@ SRT_ENCODING = "utf-8-sig"
 # khoảng 6 giây trước khi chuyển sang đường lùi.
 REPLACE_ATTEMPTS = 6
 REPLACE_DELAY = 0.3
+# Thư mục con trong thư mục model, chứa model tách nền.
+SEPARATION_FOLDER = "tach-nen"
 
 
 class Cancelled(Exception):
@@ -476,7 +479,30 @@ def _load_transcriber(settings: Settings, emit: Emit) -> Transcriber:
     emit(Event(kind="log", message=f"Model lưu tại: {model_dir}"))
     transcriber.load()
     emit(Event(kind="log", message="Đã nạp xong model.", level="success"))
+    if settings.vocal_separation:
+        transcriber.separator = _load_separator(model_dir, emit)
     return transcriber
+
+
+def _load_separator(model_dir: str | Path, emit: Emit) -> "separator_mod.VocalSeparator | None":
+    """Nạp model tách nền. Không nạp được thì báo rồi nhận dạng bản gốc như thường."""
+    if not separator_mod.available():
+        emit(Event(kind="log", level="warn", message=(
+            "Đã bật Tách nền nhưng chưa cài thư viện. " + separator_mod.INSTALL_HINT
+            + " Lần này nhận dạng bản gốc.")))
+        return None
+    folder = Path(model_dir) / SEPARATION_FOLDER
+    emit(Event(kind="log", message=(
+        f"Đang nạp model tách nền BS-RoFormer tại {folder}. "
+        "Lần đầu sẽ tải về khoảng 640 MB.")))
+    separator = separator_mod.VocalSeparator(folder)
+    try:
+        separator.load()
+    except Exception as exc:
+        emit(Event(kind="log", level="warn",
+                   message=f"Không nạp được model tách nền: {exc} Lần này nhận dạng bản gốc."))
+        return None
+    return separator
 
 
 def translate_existing(
@@ -652,12 +678,24 @@ def _transcribe_one(
                 progress=min(position / duration, 1.0),
             ))
 
+    source = wav
+    separator = getattr(transcriber, "separator", None)
     try:
+        if separator is not None:
+            if cancel.is_set():
+                raise Cancelled()
+            emit(Event(kind="log", message=f"Đang tách giọng khỏi nhạc nền: {job.video.name}"))
+            try:
+                source = separator.separate(job.video, wav.with_name(f"{wav.stem}_giong.wav"))
+            except separator_mod.SeparationError as exc:
+                emit(Event(kind="log", level="warn", message=f"{exc} Nhận dạng bản gốc."))
         words, detected = transcriber.transcribe(
-            wav, language=settings.language, initial_prompt=prompt, on_progress=report,
+            source, language=settings.language, initial_prompt=prompt, on_progress=report,
         )
     finally:
         wav.unlink(missing_ok=True)
+        if source != wav:
+            source.unlink(missing_ok=True)
 
     cues = _build_subtitle(words, detected, settings)
     if not cues:

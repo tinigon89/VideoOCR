@@ -163,6 +163,8 @@ class Settings:
     vad_filter: bool = True
     # Nghe lại những quãng dài VAD bỏ qua (nhạc nền đè lên lời thoại), lọc câu bịa.
     vad_gap_fill: bool = True
+    # Tách giọng khỏi nhạc nền trước khi nhận dạng. Cần cài thêm setup_tach_nen.bat.
+    vocal_separation: bool = False
     overwrite: bool = False       # mặc định bỏ qua video đã có .srt
     chinese_variant: str = "s"    # s | t | none
     initial_prompt: str = DEFAULT_ZH_PROMPT

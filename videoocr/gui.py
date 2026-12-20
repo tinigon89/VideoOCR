@@ -30,6 +30,7 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
 from . import pipeline, rounded, theme
+from . import separator as separator_mod
 from .config import (
     CHINESE_VARIANTS,
     COMPUTE_TYPES,
@@ -653,13 +654,23 @@ class App(ttk.Frame):
         self.var_filter = tk.BooleanVar(value=True)
         ttk.Checkbutton(tools, text="Lọc câu rác", variable=self.var_filter,
                         style="OnCard.TCheckbutton").grid(row=0, column=4)
+        self.var_separate = tk.BooleanVar(value=False)
+        ttk.Checkbutton(tools, text="Tách giọng khỏi nhạc nền", variable=self.var_separate,
+                        style="OnCard.TCheckbutton").grid(
+            row=1, column=2, columnspan=2, sticky="w", pady=(8, 0))
+        if not separator_mod.available():
+            ttk.Label(tools, text="chưa cài, chạy setup_tach_nen.bat",
+                      style="CardMuted.TLabel").grid(
+                row=1, column=4, sticky="w", pady=(8, 0))
 
         hint = ttk.Label(card, style="CardHint.TLabel", justify="left", text=(
             "large-v3 chính xác nhất cho tiếng Trung và tiếng Việt. Báo hết VRAM thì đổi "
             "Compute type sang int8_float16 hoặc giảm Batch size. Nhạc nền to dễ làm Lọc "
             "khoảng lặng bỏ sót lời thoại; Nghe lại đoạn bị lọc cho Whisper nghe lại những "
             "quãng dài không ra chữ nào. Lọc câu rác bỏ những câu Whisper hay bịa ở đoạn "
-            "nhạc nền, như lời kêu gọi đăng ký kênh."))
+            "nhạc nền, như lời kêu gọi đăng ký kênh. Tách giọng khỏi nhạc nền cho Whisper "
+            "nghe bản chỉ còn giọng người: cần card NVIDIA, thêm chừng 1 phút cho mỗi 5 phút "
+            "video, và không phải video nào cũng nghe tốt hơn nên mặc định tắt."))
         hint.grid(row=4, column=0, columnspan=4, sticky="ew", pady=(10, 0))
         self._wrap(hint)
 
@@ -1451,6 +1462,7 @@ class App(ttk.Frame):
         self.var_batch.set(s.batch_size)
         self.var_vad.set(s.vad_filter)
         self.var_gap_fill.set(s.vad_gap_fill)
+        self.var_separate.set(s.vocal_separation)
         self.var_filter.set(s.filter_hallucinations)
         self.var_model_dir.set(s.model_dir)
         self.var_translate.set(s.translate_enabled)
@@ -1499,6 +1511,7 @@ class App(ttk.Frame):
             s.batch_size = 8
         s.vad_filter = self.var_vad.get()
         s.vad_gap_fill = self.var_gap_fill.get()
+        s.vocal_separation = self.var_separate.get()
         s.filter_hallucinations = self.var_filter.get()
         s.model_dir = self.var_model_dir.get().strip()
         s.translate_enabled = self.var_translate.get()

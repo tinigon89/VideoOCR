@@ -1,0 +1,4 @@
+# Thư viện cho tuỳ chọn "Tách giọng khỏi nhạc nền" (không bắt buộc, khoảng 3 GB).
+# Cài bằng setup_tach_nen.bat. PyTorch bản CUDA phải cài trước, từ kho của PyTorch:
+#   pip install torch torchvision --index-url https://download.pytorch.org/whl/cu128
+audio-separator>=0.30

@@ -109,6 +109,8 @@ class Transcriber:
 
         self._model = None
         self._batched = None
+        # Bộ tách giọng (separator.VocalSeparator) nếu bật Tách nền; pipeline gắn vào.
+        self.separator = None
 
     @property
     def loaded(self) -> bool:
@@ -154,6 +156,9 @@ class Transcriber:
     def unload(self) -> None:
         self._batched = None
         self._model = None
+        if self.separator is not None:
+            self.separator.unload()
+            self.separator = None
 
     def supports_language(self, language: str | None) -> bool:
         if self.model_name in ENGLISH_ONLY_MODELS:

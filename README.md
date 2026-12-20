@@ -126,9 +126,27 @@ tiếng Việt. Đổi chế độ thì bảng đổi luôn hai cột trạng th
 | **Batch size** | Càng lớn càng nhanh nhưng càng tốn VRAM. 8 là vừa cho card 11 GB. |
 | **Lọc khoảng lặng (VAD)** | Bỏ qua đoạn không có tiếng nói. Nên để bật. |
 | **Nghe lại đoạn bị lọc** | Bộ lọc khoảng lặng hay tưởng lời thoại lẫn trong nhạc nền là nhạc, làm phụ đề hụt câu. Ô này cho Whisper nghe lại những quãng dài từ 6 giây trở lên chưa có chữ nào, cắt thành từng khúc 10 giây, và chỉ giữ câu nó nghe chắc chắn: câu bịa kiểu "字幕由 Amara.org 社群提供" hay "哼哼哼" lặp đi lặp lại bị bỏ. Tốn thêm vài giây mỗi video. Nên để bật. |
+| **Tách giọng khỏi nhạc nền** | Mặc định tắt. Tách giọng người ra khỏi nhạc nền bằng model BS-RoFormer rồi mới cho Whisper nghe. Cần card NVIDIA và cài thêm thư viện, xem [Tách giọng khỏi nhạc nền](#tách-giọng-khỏi-nhạc-nền). |
 | **Lọc câu rác** | Xoá những câu quảng cáo Whisper hay bịa ra ở đoạn im lặng. Nên để bật. |
 | **Làm lại cả video đã xong** | Mặc định tắt, tức là video nào đã có phụ đề (hoặc .docx ở chế độ văn bản) thì bỏ qua. Nhờ vậy chạy lại giữa chừng không phải làm lại từ đầu. |
 | **Thư mục model** | Nơi tải và lưu model. Để trống là dùng `models\` cạnh app. |
+
+### Tách giọng khỏi nhạc nền
+
+Tuỳ chọn này không cài sẵn vì nặng: chạy **`setup_tach_nen.bat`** một lần. Nó cài
+PyTorch bản CUDA và `audio-separator` vào `.venv`, tải về khoảng 3 GB. Lần chạy đầu
+app tải tiếp model BS-RoFormer (khoảng 640 MB) vào `models\tach-nen\`. Đã có sẵn file
+`model_bs_roformer_ep_317_sdr_12.9755.ckpt` (và `.yaml`) ở chỗ khác thì chép vào đó
+cho khỏi tải lại.
+
+Bật ô **Tách giọng khỏi nhạc nền** ở trang Nhận dạng giọng nói. Mỗi video được tách
+giọng trước rồi Whisper nghe bản chỉ còn giọng người. Trên RTX 4090, video 5 phút tốn
+thêm chừng 1 phút. Không có card NVIDIA thì chạy bằng CPU, chậm hơn rất nhiều.
+
+Không phải video nào cũng nghe tốt hơn. Model này làm ra để tách giọng hát, nên nó giữ
+cả tiếng hét, tiếng cười, và đôi khi làm méo lời thoại. Thử trước trên một video rồi so
+với bản không tách. Chưa cài thư viện hay tách hỏng giữa chừng thì app báo một dòng
+trong nhật ký rồi nhận dạng bản gốc như thường.
 
 ### Model lưu ở đâu
 
@@ -411,6 +429,7 @@ videoocr.bat "D:\Phim" --language en --model distil-large-v3
 videoocr.bat "D:\Phim" --auto-language --overwrite
 videoocr.bat "D:\Phim" --compute-type int8_float16 --batch-size 4
 videoocr.bat "D:\Phim" --no-gap-fill               REM không nghe lại đoạn bị lọc
+videoocr.bat "D:\Phim" --separate-vocals           REM tách giọng khỏi nhạc nền trước
 
 REM Dịch tiếng Việt, nhiều key thì lặp lại --gemini-key
 videoocr.bat "D:\Phim" --translate --gemini-key AIza... --gemini-key AIza...
@@ -490,6 +509,7 @@ videoocr/
   audio.py        Gọi ffmpeg tách audio ra WAV 16kHz mono
   gpu.py          Dò card, driver, nạp DLL CUDA cài qua pip
   transcriber.py  Bọc faster-whisper, nạp model một lần cho cả loạt
+  separator.py    Tách giọng khỏi nhạc nền (audio-separator, tuỳ chọn)
   subtitle.py     Cắt dòng (riêng cho CJK và Latin), dựng nội dung SRT
   cleaner.py      Lọc câu rác và khối lặp
   chinese.py      Chuyển giản thể <-> phồn thể bằng OpenCC

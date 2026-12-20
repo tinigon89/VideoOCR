@@ -33,6 +33,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--no-vad", action="store_true", help="Tắt lọc khoảng lặng")
     parser.add_argument("--no-gap-fill", action="store_true",
                         help="Không nghe lại những quãng dài bộ lọc khoảng lặng bỏ qua")
+    parser.add_argument("--separate-vocals", action="store_true",
+                        help="Tách giọng khỏi nhạc nền trước khi nhận dạng "
+                             "(cần cài setup_tach_nen.bat, chạy bằng GPU)")
     parser.add_argument("--keep-junk", action="store_true", help="Không lọc câu rác")
     parser.add_argument("--prompt", help="Câu mồi cho model")
     parser.add_argument("--model-dir",
@@ -128,6 +131,8 @@ def settings_from_args(args: argparse.Namespace) -> Settings:
         settings.vad_filter = False
     if args.no_gap_fill:
         settings.vad_gap_fill = False
+    if args.separate_vocals:
+        settings.vocal_separation = True
     if args.keep_junk:
         settings.filter_hallucinations = False
 

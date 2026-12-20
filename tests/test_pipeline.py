@@ -762,3 +762,81 @@ class TestTextSources:
         chosen = [text_folder / "phim.mp4", text_folder / "ghi chep.txt"]
         videos = pipeline._videos(text_folder, self.settings(text_folder), chosen)
         assert videos == [text_folder / "phim.mp4"]
+
+
+class FakeSeparator:
+    """Đóng thế VocalSeparator: ghi ra file giọng giả, ghi lại đã tách video nào."""
+
+    instances = []
+
+    def __init__(self, folder, fail=False):
+        self.folder = folder
+        self.fail = fail
+        self.separated = []
+        self.loaded = False
+        FakeSeparator.instances.append(self)
+
+    def load(self):
+        self.loaded = True
+
+    def separate(self, video, out_wav):
+        if self.fail:
+            raise pipeline.separator_mod.SeparationError("Tách giọng hỏng.")
+        self.separated.append(video.name)
+        out_wav.write_bytes(b"RIFF-vocals")
+        return out_wav
+
+    def unload(self):
+        self.loaded = False
+
+
+class TestVocalSeparation:
+    @pytest.fixture
+    def seen(self, stub_environment, monkeypatch):
+        """Ghi lại file WAV Whisper nhận được, và nó có phải bản tách giọng không."""
+        FakeSeparator.instances = []
+        monkeypatch.setattr(pipeline.separator_mod, "available", lambda: True)
+        monkeypatch.setattr(pipeline.separator_mod, "VocalSeparator", FakeSeparator)
+        heard = []
+        original = FakeTranscriber.transcribe
+
+        def transcribe(self, wav, **kwargs):
+            heard.append((wav.name, wav.read_bytes()))
+            return original(self, wav, **kwargs)
+
+        monkeypatch.setattr(FakeTranscriber, "transcribe", transcribe)
+        return heard
+
+    def test_off_by_default(self, seen, folder):
+        assert Settings().vocal_separation is False
+        pipeline.run(make_settings(folder))
+        assert FakeSeparator.instances == []
+        assert all(data == b"RIFF" for _, data in seen)
+
+    def test_whisper_hears_the_vocals(self, seen, folder, tmp_path):
+        events = []
+        summary = pipeline.run(make_settings(folder, vocal_separation=True), events.append)
+        assert len(summary.done) == 2
+        separator = FakeSeparator.instances[0]
+        assert separator.separated == ["phim1.mp4", "phim2.mp4"]
+        assert separator.folder.name == pipeline.SEPARATION_FOLDER
+        assert [data for _, data in seen] == [b"RIFF-vocals", b"RIFF-vocals"]
+        assert any("Đang tách giọng" in e.message for e in events)
+
+    def test_missing_library_falls_back_to_original(self, seen, folder, monkeypatch):
+        monkeypatch.setattr(pipeline.separator_mod, "available", lambda: False)
+        events = []
+        summary = pipeline.run(make_settings(folder, vocal_separation=True), events.append)
+        assert len(summary.done) == 2
+        assert FakeSeparator.instances == []
+        assert all(data == b"RIFF" for _, data in seen)
+        assert any(e.level == "warn" and "setup_tach_nen.bat" in e.message for e in events)
+
+    def test_failed_separation_uses_original(self, seen, folder, monkeypatch):
+        monkeypatch.setattr(pipeline.separator_mod, "VocalSeparator",
+                            lambda folder: FakeSeparator(folder, fail=True))
+        events = []
+        summary = pipeline.run(make_settings(folder, vocal_separation=True), events.append)
+        assert len(summary.done) == 2
+        assert all(data == b"RIFF" for _, data in seen)
+        assert any(e.level == "warn" and "Nhận dạng bản gốc" in e.message for e in events)
