@@ -239,16 +239,28 @@ gốc. Các lỗi kiểu "xin lễ" được sửa thành "sính lễ", "trả c
 
 ### File .docx trông thế nào
 
-- Khổ A4, chữ Cambria, căn đều hai bên, thụt đầu dòng, giãn dòng rộng cho dễ đọc.
-- Đầu tài liệu: tiêu đề, tên file video, thời lượng, ngày biên tập và model AI.
-- Đầu mỗi trang từ trang 2 có tên tài liệu; chân trang đánh số "Trang 1 / 4".
-- **Trang cuối là Tóm tắt ý chính**: một đoạn tổng quan và 3–8 ý chính. Trang
-  này ghi rõ là do AI tóm tắt, để không lẫn với lời người nói. Bỏ tích *Thêm
-  trang tóm tắt ý chính* nếu không cần.
+Trình bày theo lối bài tạp chí:
+
+- Trang đầu có vạch màu, dòng chuyên mục, tít lớn (Bahnschrift hẹp ngang), rồi
+  dòng nguồn: tên file video, thời lượng, ngày biên tập và model AI.
+- Phần thân chia **hai cột**, chữ Cambria, căn đều hai bên, lề trái phải bằng
+  nhau. Đoạn đầu có **chữ hoa thả** cao 3 dòng. Các đoạn sau thụt đầu dòng, không
+  cách dòng, như sách báo. Cuối bài có dấu ■.
+- Giữa bài có 1–2 **câu trích in to**. Câu trích do AI chọn nhưng phải là
+  **nguyên văn** một câu trong bài: app so lại từng chữ, sai một chữ là bỏ.
+  Câu trích chỉ nhắc lại lời người nói, không thêm gì mới.
+- Chân trang có tên bài bên trái, số trang bên phải.
+- **Trang cuối là Tóm tắt ý chính**: một đoạn tổng quan và 3–8 ý chính đánh số
+  theo thứ tự xuất hiện. Trang này ghi rõ là do AI tóm tắt, để không lẫn với
+  lời người nói. Bỏ tích *Thêm trang tóm tắt ý chính* nếu không cần (khi đó
+  cũng không có câu trích).
 - Tiêu đề do AI đặt theo nội dung (tên file video thường là một dãy số). Tắt
   tóm tắt thì tiêu đề lấy từ tên file.
 - Tiêu đề và đề mục dùng kiểu Heading của Word, nên khung Navigation và mục lục
-  tự động nhận ra. Ngôn ngữ đánh dấu là tiếng Việt để Word kiểm chính tả đúng.
+  tự động nhận ra.
+- Word **không gạch chân xanh đỏ**: tài liệu đánh dấu tiếng Việt và tắt hiển
+  thị lỗi chính tả, ngữ pháp, vì bộ kiểm của Word hay bắt nhầm tên riêng và chữ
+  nước ngoài trong lời nói. Muốn kiểm lại thì vào File > Options > Proofing.
 
 ### Sửa tay rồi làm lại
 

@@ -160,6 +160,24 @@ class TestSummary:
         assert summary.overview == "Bài nói về tiền."
         assert summary.points == ["Ý một.", "Ý hai."]
 
+    def test_keeps_only_verbatim_quotes(self, gemini):
+        body = ["Tiền không mua được thời gian. Nhưng thời gian thì có thể đổi ra tiền nếu ta biết cách.",
+                "Đoạn hai rất ngắn."]
+        gemini(lambda prompt, schema: {
+            "tieu_de": "T", "tong_quan": "O", "y_chinh": ["Ý."],
+            "trich_dan": [
+                "“Nhưng thời gian thì có thể đổi ra tiền nếu ta biết cách.”",
+                "Nhưng thời gian luôn có thể đổi ra tiền nếu ta biết cách.",   # sai một chữ
+                "Đoạn hai rất ngắn.",                                           # quá ngắn
+            ],
+        })
+        summary = make_editor().summarize(body)
+        assert summary.quotes == ["Nhưng thời gian thì có thể đổi ra tiền nếu ta biết cách."]
+
+    def test_quotes_are_optional(self, gemini):
+        gemini(lambda prompt, schema: {"tieu_de": "T", "tong_quan": "O", "y_chinh": ["Ý."]})
+        assert make_editor().summarize(["Đoạn."]).quotes == []
+
     def test_broken_json_raises(self, monkeypatch):
         monkeypatch.setattr("videoocr.translator._post", lambda url, key, body: {
             "candidates": [{"content": {"parts": [{"text": "{không phải json"}]}}]})

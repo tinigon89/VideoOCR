@@ -98,6 +98,8 @@ Trả về JSON:
 không dấu ngoặc kép.
 - "tong_quan": 2 đến 4 câu nói bài nói này về điều gì.
 - "y_chinh": 3 đến 8 ý chính, mỗi ý là một câu trọn vẹn, theo thứ tự xuất hiện.
+- "trich_dan": 1 đến 2 câu đắt giá nhất để làm câu trích nổi bật, CHÉP NGUYÊN VĂN \
+từng chữ một câu có trong văn bản (dài 8 đến 35 chữ), không sửa, không ghép hai câu.
 {notes}
 Văn bản:
 {text}"""
@@ -108,9 +110,15 @@ SUMMARY_SCHEMA = {
         "tieu_de": {"type": "STRING"},
         "tong_quan": {"type": "STRING"},
         "y_chinh": {"type": "ARRAY", "items": {"type": "STRING"}},
+        "trich_dan": {"type": "ARRAY", "items": {"type": "STRING"}},
     },
     "required": ["tieu_de", "tong_quan", "y_chinh"],
 }
+
+QUOTE_MIN_CHARS = 30
+QUOTE_MAX_CHARS = 240
+QUOTE_LIMIT = 2
+_QUOTE_MARKS = "\"'“”‘’«»"
 
 
 @dataclass
@@ -118,6 +126,27 @@ class DocSummary:
     title: str
     overview: str
     points: list[str] = field(default_factory=list)
+    # Câu trích nổi bật: nguyên văn trong bài, đã kiểm lại bằng máy.
+    quotes: list[str] = field(default_factory=list)
+
+
+def verbatim_quotes(candidates, paragraphs: list[str]) -> list[str]:
+    """Chỉ giữ câu trích có nguyên văn trong bài.
+
+    Câu trích in to giữa trang, người đọc sẽ tin đó là lời người nói - nên AI
+    chép sai một chữ cũng bỏ, không sửa hộ.
+    """
+    text = " ".join(" ".join(paragraphs).split())
+    kept: list[str] = []
+    for candidate in candidates or []:
+        quote = " ".join(str(candidate).split()).strip(_QUOTE_MARKS + " ")
+        if not QUOTE_MIN_CHARS <= len(quote) <= QUOTE_MAX_CHARS:
+            continue
+        if quote in text and quote not in kept:
+            kept.append(quote)
+        if len(kept) == QUOTE_LIMIT:
+            break
+    return kept
 
 
 @dataclass
@@ -302,4 +331,5 @@ class DocumentEditor:
             title=title,
             overview=" ".join(str(data.get("tong_quan", "")).split()),
             points=[p for p in points if p],
+            quotes=verbatim_quotes(data.get("trich_dan"), paragraphs),
         )

@@ -555,7 +555,7 @@ class TestDocuments:
         pipeline.run_documents(doc_settings(folder))
         document = Document(io.BytesIO((folder / "phim1.docx").read_bytes()))
         text = [p.text for p in document.paragraphs]
-        assert text[0] == "Tiêu đề thử"
+        assert text[1] == "Tiêu đề thử"      # sau dòng chuyên mục
         assert any(t.startswith("Đoạn: ") for t in text)
         assert "Tóm tắt ý chính" in text
 
