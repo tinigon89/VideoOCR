@@ -136,6 +136,18 @@ class TestCall:
         assert json.loads(raw) == {"doan": ["A."]}
         assert "Chỉ trả về đúng một đối tượng JSON" in server["seen"][-1][1]["messages"][0]["content"]
 
+    def test_asks_thinking_models_not_to_think(self, server):
+        LocalClient(model="m")._call("x", lambda m, l: None)
+        assert server["seen"][0][1]["reasoning_effort"] == "none"
+
+    def test_drops_reasoning_flag_when_server_rejects_it(self, server):
+        def answer(body):
+            if "reasoning_effort" in body:
+                return http_error(400, "Unrecognized parameter: reasoning_effort")
+            return reply("ok")
+        server["answer"] = answer
+        assert LocalClient(model="m")._call("x", lambda m, l: None) == "ok"
+
     def test_connection_refused_is_clear(self, server):
         server["answer"] = lambda body: urllib.error.URLError(ConnectionRefusedError())
         with pytest.raises(TranslationError, match="LM Studio"):

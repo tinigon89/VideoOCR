@@ -160,26 +160,54 @@ class TestSummary:
         assert summary.overview == "Bài nói về tiền."
         assert summary.points == ["Ý một.", "Ý hai."]
 
-    def test_keeps_only_verbatim_quotes(self, gemini):
-        body = ["Tiền không mua được thời gian. Nhưng thời gian thì có thể đổi ra tiền nếu ta biết cách.",
-                "Đoạn hai rất ngắn."]
-        gemini(lambda prompt, schema: {
-            "tieu_de": "T", "tong_quan": "O", "y_chinh": ["Ý."],
-            "trich_dan": [
-                "“Nhưng thời gian thì có thể đổi ra tiền nếu ta biết cách.”",
-                "Nhưng thời gian luôn có thể đổi ra tiền nếu ta biết cách.",   # sai một chữ
-                "Đoạn hai rất ngắn.",                                           # quá ngắn
-            ],
-        })
-        summary = make_editor().summarize(body)
-        assert summary.quotes == ["Nhưng thời gian thì có thể đổi ra tiền nếu ta biết cách."]
-
-    def test_quotes_are_optional(self, gemini):
-        gemini(lambda prompt, schema: {"tieu_de": "T", "tong_quan": "O", "y_chinh": ["Ý."]})
-        assert make_editor().summarize(["Đoạn."]).quotes == []
-
     def test_broken_json_raises(self, monkeypatch):
         monkeypatch.setattr("videoocr.translator._post", lambda url, key, body: {
             "candidates": [{"content": {"parts": [{"text": "{không phải json"}]}}]})
         with pytest.raises(TranslationError):
             make_editor().summarize(["x"])
+
+
+BODY = [
+    "Tiền không mua được thời gian. Nhưng thời gian thì có thể đổi ra tiền nếu ta biết cách.",
+    "Đoạn hai.", "Đoạn ba.", "Đoạn bốn.", "Đoạn năm.", "Đoạn sáu.",
+]
+
+
+class TestLayout:
+    def test_reads_sections_and_verbatim_quotes(self, gemini):
+        gemini(lambda prompt, schema: {
+            "muc": [{"tu_doan": 4, "tieu_de": "Mục sau."},
+                    {"tu_doan": 2, "tieu_de": "“Mục giữa”"},
+                    {"tu_doan": 3, "tieu_de": "Sát mục trước quá"},
+                    {"tu_doan": 0, "tieu_de": "Mở bài không cần tiêu đề"}],
+            "trich_dan": [
+                "“Nhưng thời gian thì có thể đổi ra tiền nếu ta biết cách.”",
+                "Nhưng thời gian luôn có thể đổi ra tiền nếu ta biết cách.",   # sai một chữ
+            ],
+        })
+        layout = make_editor().layout(BODY)
+        assert layout.headings == {2: "Mục giữa", 4: "Mục sau"}
+        assert layout.quotes == ["Nhưng thời gian thì có thể đổi ra tiền nếu ta biết cách."]
+
+    def test_short_text_needs_no_layout(self, gemini):
+        calls = []
+        gemini(lambda prompt, schema: calls.append(1) or {"muc": [], "trich_dan": []})
+        layout = make_editor().layout(["Một.", "Hai."])
+        assert layout.headings == {} and layout.quotes == [] and not calls
+
+    def test_too_long_for_model_retries_with_previews(self, monkeypatch):
+        from videoocr.translator import ResponseTruncated
+        prompts = []
+
+        class Client:
+            def _call(self, prompt, log, schema=None, temperature=0.2):
+                prompts.append(prompt)
+                if len(prompts) == 1:
+                    raise ResponseTruncated("ngữ cảnh")
+                return '{"muc": [{"tu_doan": 3, "tieu_de": "Phần sau"}], "trich_dan": []}'
+
+        body = [("Đoạn dài " * 60).strip() for _ in range(6)]
+        from videoocr.editor import DocumentEditor, PREVIEW_CHARS
+        layout = DocumentEditor(Client()).layout(body)
+        assert layout.headings == {3: "Phần sau"}
+        assert len(prompts[1]) < len(prompts[0])

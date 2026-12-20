@@ -98,8 +98,6 @@ Trả về JSON:
 không dấu ngoặc kép.
 - "tong_quan": 2 đến 4 câu nói bài nói này về điều gì.
 - "y_chinh": 3 đến 8 ý chính, mỗi ý là một câu trọn vẹn, theo thứ tự xuất hiện.
-- "trich_dan": 1 đến 2 câu đắt giá nhất để làm câu trích nổi bật, CHÉP NGUYÊN VĂN \
-từng chữ một câu có trong văn bản (dài 8 đến 35 chữ), không sửa, không ghép hai câu.
 {notes}
 Văn bản:
 {text}"""
@@ -110,10 +108,49 @@ SUMMARY_SCHEMA = {
         "tieu_de": {"type": "STRING"},
         "tong_quan": {"type": "STRING"},
         "y_chinh": {"type": "ARRAY", "items": {"type": "STRING"}},
-        "trich_dan": {"type": "ARRAY", "items": {"type": "STRING"}},
     },
     "required": ["tieu_de", "tong_quan", "y_chinh"],
 }
+
+LAYOUT_PROMPT = """Bạn là biên tập viên dàn trang tạp chí. Dưới đây là một bài đã chia \
+đoạn, mỗi đoạn có số thứ tự. KHÔNG sửa chữ nào trong bài. Hãy:
+
+1. Chia bài thành các mục theo những chủ đề lớn, mỗi mục ít nhất {min_gap} đoạn, tối đa \
+{max_sections} mục. Phần mở bài không cần tiêu đề, nên mục đầu tiên có tiêu đề bắt đầu từ \
+đoạn số 1 trở đi. Với mỗi mục cho "tu_doan" (số đoạn mở đầu mục) và "tieu_de": tiêu đề \
+ngắn tối đa 8 chữ, dùng chính từ ngữ có trong bài, nói đúng nội dung mục, không giật tít, \
+không thêm ý mới, không dấu chấm cuối. Bài ngắn, ít chủ đề thì trả ít mục hoặc không mục nào.
+2. "trich_dan": 1 đến 2 câu đắt giá nhất để in to làm câu trích nổi bật, CHÉP NGUYÊN VĂN \
+từng chữ một câu có trong bài (dài 8 đến 35 chữ), không sửa, không ghép hai câu.
+{notes}
+Bài (JSON, "so" là số thứ tự đoạn):
+{payload}"""
+
+LAYOUT_SCHEMA = {
+    "type": "OBJECT",
+    "properties": {
+        "muc": {
+            "type": "ARRAY",
+            "items": {
+                "type": "OBJECT",
+                "properties": {
+                    "tu_doan": {"type": "INTEGER"},
+                    "tieu_de": {"type": "STRING"},
+                },
+                "required": ["tu_doan", "tieu_de"],
+            },
+        },
+        "trich_dan": {"type": "ARRAY", "items": {"type": "STRING"}},
+    },
+    "required": ["muc", "trich_dan"],
+}
+
+LAYOUT_MIN_PARAGRAPHS = 4      # ít hơn thì dàn trang chẳng có gì để làm
+SECTION_MIN_GAP = 2            # mỗi mục ít nhất chừng này đoạn
+SECTION_MAX = 6
+HEADING_MAX_CHARS = 70
+LAYOUT_MAX_CHARS = 60_000      # dài hơn thì chỉ gửi phần đầu mỗi đoạn
+PREVIEW_CHARS = 220
 
 QUOTE_MIN_CHARS = 30
 QUOTE_MAX_CHARS = 240
@@ -126,8 +163,36 @@ class DocSummary:
     title: str
     overview: str
     points: list[str] = field(default_factory=list)
-    # Câu trích nổi bật: nguyên văn trong bài, đã kiểm lại bằng máy.
-    quotes: list[str] = field(default_factory=list)
+
+
+@dataclass
+class DocLayout:
+    """Dàn trang kiểu tạp chí do AI đề xuất, đã kiểm lại bằng máy."""
+    headings: dict[int, str] = field(default_factory=dict)   # số đoạn -> tiêu đề mục
+    quotes: list[str] = field(default_factory=list)          # nguyên văn trong bài
+
+
+def clean_headings(sections, count: int) -> dict[int, str]:
+    """Giữ những tiêu đề mục hợp lệ: đúng chỗ, không sát nhau, ngắn gọn."""
+    picked: dict[int, str] = {}
+    last = 0
+    items = []
+    for item in sections or []:
+        try:
+            items.append((int(item["tu_doan"]), str(item["tieu_de"])))
+        except (KeyError, TypeError, ValueError):
+            continue
+    for start, title in sorted(items):
+        title = " ".join(title.split()).strip(_QUOTE_MARKS + " .:")
+        if not title or len(title) > HEADING_MAX_CHARS:
+            continue
+        if not 1 <= start <= count - SECTION_MIN_GAP or start - last < SECTION_MIN_GAP:
+            continue
+        picked[start] = title
+        last = start
+        if len(picked) == SECTION_MAX:
+            break
+    return picked
 
 
 def verbatim_quotes(candidates, paragraphs: list[str]) -> list[str]:
@@ -335,5 +400,42 @@ class DocumentEditor:
             title=title,
             overview=" ".join(str(data.get("tong_quan", "")).split()),
             points=[p for p in points if p],
+        )
+
+    def layout(self, paragraphs: list[str], log: Log | None = None) -> DocLayout:
+        """Nhờ AI chia mục và chọn câu trích để dàn trang kiểu tạp chí.
+
+        AI chỉ được đặt tiêu đề mục và chỉ ra câu trích; chữ trong bài không đổi.
+        Câu trích sai một chữ so với bài là bỏ. Gửi cả bài mà vẫn quá dài với model
+        (thường là model chạy trên máy) thì gửi lại phần đầu mỗi đoạn.
+        """
+        log = log or (lambda message, level: None)
+        if len(paragraphs) < LAYOUT_MIN_PARAGRAPHS:
+            return DocLayout()
+
+        def ask(preview: bool) -> dict:
+            items = [{"so": index, "doan": text[:PREVIEW_CHARS] if preview else text}
+                     for index, text in enumerate(paragraphs)]
+            prompt = LAYOUT_PROMPT.format(
+                min_gap=SECTION_MIN_GAP, max_sections=SECTION_MAX,
+                notes=self._notes_block(),
+                payload=json.dumps(items, ensure_ascii=False))
+            raw = self.client._call(prompt, log, schema=LAYOUT_SCHEMA, temperature=0.2)
+            try:
+                return json.loads(raw)
+            except ValueError as exc:
+                raise ResponseTruncated("AI trả về phần dàn trang hỏng.") from exc
+
+        preview = sum(len(p) for p in paragraphs) > LAYOUT_MAX_CHARS
+        try:
+            data = ask(preview)
+        except ResponseTruncated:
+            if preview:
+                raise TranslationError("Bài quá dài để AI dàn trang.")
+            log("Bài dài quá với model, gửi lại phần đầu mỗi đoạn để dàn trang.", "warn")
+            data = ask(True)
+
+        return DocLayout(
+            headings=clean_headings(data.get("muc"), len(paragraphs)),
             quotes=verbatim_quotes(data.get("trich_dan"), paragraphs),
         )

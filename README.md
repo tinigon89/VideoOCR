@@ -241,21 +241,30 @@ gốc. Các lỗi kiểu "xin lễ" được sửa thành "sính lễ", "trả c
 
 ### File .docx trông thế nào
 
-Trình bày theo lối bài tạp chí:
+Mặc định trình bày theo lối bài tạp chí. Bỏ tích **Dàn trang kiểu tạp chí** thì
+ra bản một cột đơn giản (chữ to hơn, không chữ hoa thả, không câu trích, không
+chia mục).
+
+Ở bước 4, sau khi sửa chính tả, AI đọc lại cả bài để **dàn trang**: chia bài thành
+vài mục theo chủ đề và đặt cho mỗi mục một tiêu đề ngắn, rồi chọn câu trích. Chữ
+trong bài không đổi. Tiêu đề mục là chữ duy nhất AI tự viết trong phần thân, nên
+cuối tài liệu ghi rõ điều đó. Dàn trang hỏng thì vẫn ra file hai cột, chỉ là
+không chia mục.
 
 - Trang đầu có vạch màu, dòng chuyên mục, tít lớn (Bahnschrift hẹp ngang), rồi
   dòng nguồn: tên file video, thời lượng, ngày biên tập và model AI.
 - Phần thân chia **hai cột**, chữ Cambria, căn đều hai bên, lề trái phải bằng
   nhau. Đoạn đầu có **chữ hoa thả** cao 3 dòng. Các đoạn sau thụt đầu dòng, không
   cách dòng, như sách báo. Cuối bài có dấu ■.
+- **Tiêu đề mục** chen giữa bài, hiện trong khung Navigation của Word.
 - Giữa bài có 1–2 **câu trích in to**. Câu trích do AI chọn nhưng phải là
   **nguyên văn** một câu trong bài: app so lại từng chữ, sai một chữ là bỏ.
-  Câu trích chỉ nhắc lại lời người nói, không thêm gì mới.
+  Câu trích được đặt cách xa đoạn chứa nó, để người đọc không gặp cùng một câu
+  hai lần liền.
 - Chân trang có tên bài bên trái, số trang bên phải.
 - **Trang cuối là Tóm tắt ý chính**: một đoạn tổng quan và 3–8 ý chính đánh số
   theo thứ tự xuất hiện. Trang này ghi rõ là do AI tóm tắt, để không lẫn với
-  lời người nói. Bỏ tích *Thêm trang tóm tắt ý chính* nếu không cần (khi đó
-  cũng không có câu trích).
+  lời người nói. Bỏ tích *Thêm trang tóm tắt ý chính* nếu không cần.
 - Tiêu đề do AI đặt theo nội dung (tên file video thường là một dãy số). Tắt
   tóm tắt thì tiêu đề lấy từ tên file.
 - Tiêu đề và đề mục dùng kiểu Heading của Word, nên khung Navigation và mục lục
@@ -310,6 +319,12 @@ Cần biết trước:
 - Whisper và LLM cùng dùng card đồ hoạ. Card ít VRAM thì nên nạp model nhỏ, hoặc
   chạy chép lời trước rồi dùng **Biên tập lại từ .txt** sau khi đã nạp LLM.
 
+Model "biết suy nghĩ" (Gemma 4, Qwen 3…) mặc định nghĩ rất lâu trước khi trả lời:
+với một đoạn văn vài nghìn chữ, phần nghĩ ngốn hết ngữ cảnh và câu trả lời bị cắt
+mãi. App gửi kèm `reasoning_effort: "none"` để tắt phần này (LM Studio hiểu tham số
+đó). Thử trên video mẫu với `google/gemma-4-26b-a4b`: biên tập, tóm tắt và dàn
+trang mất khoảng 2,5 phút trên RTX 4090.
+
 Kết quả JSON được ép theo schema (`response_format: json_schema`). Máy chủ nào
 không hỗ trợ thì app gửi lại kiểu thường kèm lời dặn chỉ trả JSON.
 
@@ -354,6 +369,7 @@ videoocr.bat "D:\Phim" --translate-only --gemini-key AIza...
 REM Văn bản: chép lời tiếng Việt, AI biên tập, xuất .docx có trang tóm tắt
 videoocr.bat "D:\Bai giang" --docx --gemini-key AIza...
 videoocr.bat "D:\Bai giang" --docx --no-summary
+videoocr.bat "D:\Bai giang" --docx --plain          REM một cột, không dàn trang tạp chí
 videoocr.bat "D:\Bai giang" --docx-from-txt        REM biên tập lại từ .txt đã sửa tay
 
 REM Dùng LLM trên máy (LM Studio) thay cho Gemini

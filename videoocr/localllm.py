@@ -9,6 +9,11 @@ nên mỗi lần gửi ít chữ hơn Gemini. Gửi quá dài thì máy chủ b�
 length": lỗi đó được coi như câu trả lời bị cắt cụt, để phần dịch và biên tập
 tự chia đôi rồi gửi lại - cùng cơ chế đã dùng cho Gemini.
 
+Model "biết suy nghĩ" (Gemma 4, Qwen 3...) mặc định nghĩ một hồi dài trước khi
+trả lời - với đoạn văn vài nghìn chữ, phần nghĩ ngốn hết ngữ cảnh và câu trả lời
+bị cắt cụt mãi. Biên tập chính tả không cần nghĩ, nên mỗi yêu cầu gửi kèm
+``reasoning_effort: "none"`` (LM Studio hiểu); máy chủ nào không nhận thì bỏ đi.
+
 JSON được ép theo schema bằng ``response_format: json_schema`` (LM Studio và
 Ollama mới đều hỗ trợ). Máy chủ nào không hiểu thì gửi lại không có schema,
 kèm lời dặn chỉ trả JSON, rồi tự gỡ JSON ra khỏi câu trả lời.
@@ -182,6 +187,7 @@ class LocalClient:
         self.api_key = (api_key or "").strip()
         self.stats = TranslationStats()
         self._structured = True
+        self._no_think = True
 
     def describe(self) -> str:
         return f"{self.model or 'model đang nạp'} trên máy ({self.base_url})"
@@ -206,6 +212,8 @@ class LocalClient:
             "temperature": temperature,
             "stream": False,
         }
+        if self._no_think:
+            body["reasoning_effort"] = "none"
         if schema is not None and self._structured:
             body["response_format"] = {
                 "type": "json_schema",
@@ -229,6 +237,10 @@ class LocalClient:
                 last_error = _error_detail(exc)
                 if _is_context_overflow(last_error):
                     raise ResponseTruncated(f"Vượt độ dài ngữ cảnh của model: {last_error}")
+                if exc.code == 400 and self._no_think and "reasoning" in last_error.lower():
+                    self._no_think = False
+                    log("Máy chủ không nhận tham số tắt suy nghĩ, gửi lại không có nó.", "warn")
+                    continue
                 if exc.code == 400 and self._structured and schema is not None and (
                         "response_format" in last_error or "json_schema" in last_error):
                     self._structured = False

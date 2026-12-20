@@ -64,6 +64,8 @@ def build_parser() -> argparse.ArgumentParser:
                        help="Ngôn ngữ nói cho chế độ văn bản (mặc định vi)")
     group.add_argument("--no-summary", action="store_true",
                        help="Không thêm trang tóm tắt ý chính")
+    group.add_argument("--plain", action="store_true",
+                       help="Trình bày một cột đơn giản, không dàn trang kiểu tạp chí")
 
     return parser
 
@@ -113,6 +115,8 @@ def settings_from_args(args: argparse.Namespace) -> Settings:
         settings.doc_language = args.doc_language
     if args.no_summary:
         settings.doc_summary = False
+    if args.plain:
+        settings.doc_magazine = False
 
     if args.no_recursive:
         settings.recursive = False

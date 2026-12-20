@@ -30,7 +30,7 @@ from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Cm, Pt, RGBColor
 
-from .editor import DocSummary
+from .editor import DocLayout, DocSummary
 
 BODY_FONT = "Cambria"
 DISPLAY_FONT = "Bahnschrift SemiBold"            # đề mục, chuyên mục, số trang
@@ -55,6 +55,8 @@ QUOTE_MIN_PARAGRAPHS = 4
 KICKER = "Chép lời video"
 AI_NOTE = ("Trang này do AI tóm tắt từ chính nội dung phía trên. Phần thân tài liệu "
            "giữ nguyên lời người nói, chỉ sửa chính tả, dấu câu và chia đoạn.")
+LAYOUT_NOTE = ("Tiêu đề các mục do AI đặt để dễ theo dõi; câu trích in to là nguyên văn "
+               "trong bài.")
 POINT_STYLE = "Key Point"
 
 
@@ -222,31 +224,40 @@ def _columns(section, count: int) -> None:
 
 # ----- kiểu chữ -----------------------------------------------------------
 
-def _styles(document) -> None:
+def _styles(document, magazine: bool) -> None:
     styles = document.styles
 
     normal = styles["Normal"]
     _fonts(normal.element, BODY_FONT)
-    normal.font.size = Pt(BODY_SIZE)
     normal.font.color.rgb = INK
     fmt = normal.paragraph_format
-    fmt.line_spacing_rule = WD_LINE_SPACING.EXACTLY
-    fmt.line_spacing = Pt(BODY_LINE)
-    fmt.space_after = Pt(0)
     fmt.widow_control = True
+    if magazine:
+        normal.font.size = Pt(BODY_SIZE)
+        fmt.line_spacing_rule = WD_LINE_SPACING.EXACTLY
+        fmt.line_spacing = Pt(BODY_LINE)
+        fmt.space_after = Pt(0)
+    else:
+        # Kiểu đơn giản: một cột rộng, chữ to hơn, cách đoạn rõ.
+        normal.font.size = Pt(12)
+        fmt.line_spacing_rule = WD_LINE_SPACING.MULTIPLE
+        fmt.line_spacing = 1.4
+        fmt.space_after = Pt(6)
 
     title = styles["Title"]
     _strip_borders(title)
     _fonts(title.element, TITLE_FONT)
-    title.font.size = Pt(34)
+    title.font.size = Pt(34 if magazine else 28)
     title.font.bold = False
     title.font.color.rgb = INK
     title.paragraph_format.line_spacing_rule = WD_LINE_SPACING.EXACTLY
-    title.paragraph_format.line_spacing = Pt(38)
+    title.paragraph_format.line_spacing = Pt(38 if magazine else 32)
     title.paragraph_format.space_after = Pt(10)
     title.paragraph_format.keep_with_next = True
 
-    for name, size, before, after in (("Heading 1", 24, 0, 14), ("Heading 2", 11.5, 16, 6)):
+    # Heading 2: tiêu đề mục trong bài. Heading 3: đề mục nhỏ ở trang tóm tắt.
+    for name, size, before, after in (("Heading 1", 24, 0, 14), ("Heading 2", 13, 14, 5),
+                                      ("Heading 3", 11.5, 16, 6)):
         heading = styles[name]
         _fonts(heading.element, DISPLAY_FONT)
         heading.font.size = Pt(size)
@@ -304,13 +315,14 @@ def _page(document, title: str) -> None:
 
 # ----- nội dung -----------------------------------------------------------
 
-def _head(document, info: DocInfo):
-    kicker = document.add_paragraph()
-    kicker.paragraph_format.line_spacing_rule = WD_LINE_SPACING.SINGLE
-    kicker.paragraph_format.space_after = Pt(8)
-    kicker.paragraph_format.keep_with_next = True
-    _border(kicker, "top", ACCENT_HEX, 36, space=10)     # vạch dày mở bài
-    _run(kicker, KICKER, font=DISPLAY_FONT, size=10, colour=ACCENT, tracking=0.6)
+def _head(document, info: DocInfo, magazine: bool):
+    if magazine:
+        kicker = document.add_paragraph()
+        kicker.paragraph_format.line_spacing_rule = WD_LINE_SPACING.SINGLE
+        kicker.paragraph_format.space_after = Pt(8)
+        kicker.paragraph_format.keep_with_next = True
+        _border(kicker, "top", ACCENT_HEX, 36, space=10)     # vạch dày mở bài
+        _run(kicker, KICKER, font=DISPLAY_FONT, size=10, colour=ACCENT, tracking=0.6)
 
     document.add_paragraph(info.title, style="Title")
 
@@ -374,19 +386,67 @@ def _pull_quote(document, quote: str) -> None:
     _run(paragraph, f"“{quote}”", size=14.5, colour=ACCENT, italic=True)
 
 
-def _quote_slots(count: int, quotes: int) -> list[int]:
-    """Sau đoạn nào thì đặt câu trích: chia đều bài, không sát đầu, không sát cuối."""
+def _quote_slots(count: int, quotes: int, avoid=()) -> list[int]:
+    """Sau đoạn nào thì đặt câu trích: chia đều bài, không sát đầu, không sát cuối,
+    và không chen ngay trước tiêu đề mục."""
     if count < QUOTE_MIN_PARAGRAPHS or not quotes:
         return []
-    slots = sorted({max(1, round(count * (k + 1) / (quotes + 1))) for k in range(quotes)})
-    return [slot for slot in slots if slot < count]
+    slots = set()
+    for k in range(quotes):
+        slot = max(1, round(count * (k + 1) / (quotes + 1)))
+        if slot in avoid:
+            slot += 1
+        if slot < count and slot not in avoid:
+            slots.add(slot)
+    return sorted(slots)
 
 
-def _body(document, paragraphs: list[str], quotes: list[str]):
-    slots = dict(zip(_quote_slots(len(paragraphs), len(quotes)), quotes))
+def _place_quotes(paragraphs: list[str], quotes: list[str], avoid=()) -> dict[int, str]:
+    """Gán từng câu trích vào một chỗ, cách xa đoạn chứa nó.
+
+    Câu trích đặt sát ngay đoạn gốc thì người đọc gặp cùng một câu hai lần liền,
+    nên dời đi ít nhất hai đoạn. ``slot`` = đặt trước đoạn số ``slot``.
+    """
+    count = len(paragraphs)
+    placed: dict[int, str] = {}
+    for slot, quote in zip(_quote_slots(count, len(quotes), avoid), quotes):
+        source = next((i for i, text in enumerate(paragraphs)
+                       if quote in " ".join(text.split())), None)
+        candidates = [slot] + [slot + d * sign for d in range(1, count) for sign in (1, -1)]
+        for spot in candidates:
+            if not 1 <= spot < count or spot in avoid or spot in placed:
+                continue
+            # Trước đoạn ``spot`` tức là ngay sau đoạn spot-1: tránh cả hai phía đoạn gốc.
+            if source is not None and source - 1 <= spot <= source + 2:
+                continue
+            placed[spot] = quote
+            break
+    return placed
+
+
+def _section_heading(document, title: str) -> None:
+    heading = document.add_paragraph(title, style="Heading 2")
+    heading.paragraph_format.keep_with_next = True
+
+
+def _body(document, paragraphs: list[str], layout: DocLayout | None, magazine: bool):
+    if not magazine:
+        last = None
+        for text in paragraphs:
+            last = document.add_paragraph(text)
+            last.paragraph_format.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
+            last.paragraph_format.first_line_indent = Cm(0.8)
+        return last
+
+    layout = layout or DocLayout()
+    headings = layout.headings
+    slots = _place_quotes(paragraphs, layout.quotes, avoid=headings)
     indent_next = False
     last = None
     for index, text in enumerate(paragraphs):
+        if index in headings:
+            _section_heading(document, headings[index])
+            indent_next = False
         drop = _split_drop(text) if index == 0 and len(text) >= DROP_MIN_CHARS else None
         if drop:
             _drop_cap(document, drop[0])
@@ -394,7 +454,7 @@ def _body(document, paragraphs: list[str], quotes: list[str]):
         last = document.add_paragraph(text)
         fmt = last.paragraph_format
         fmt.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
-        # Lối sách báo: đoạn mở đầu và đoạn ngay sau câu trích không thụt dòng.
+        # Lối sách báo: đoạn mở đầu, đoạn đầu mục và đoạn sau câu trích không thụt dòng.
         fmt.first_line_indent = Cm(0.5) if indent_next else None
         indent_next = True
         if index + 1 in slots:
@@ -405,13 +465,22 @@ def _body(document, paragraphs: list[str], quotes: list[str]):
     return last
 
 
-def _summary(document, summary: DocSummary) -> None:
+def _note(document, text: str, space_before: float = 16) -> None:
+    note = document.add_paragraph()
+    note.paragraph_format.space_before = Pt(space_before)
+    note.paragraph_format.line_spacing_rule = WD_LINE_SPACING.EXACTLY
+    note.paragraph_format.line_spacing = Pt(12)
+    _border(note, "top", RULE_HEX, 4, space=8)
+    _run(note, text, size=8.5, colour=MUTED, italic=True)
+
+
+def _summary(document, summary: DocSummary, laid_out: bool) -> None:
     heading = document.add_paragraph("Tóm tắt ý chính", style="Heading 1")
     heading.paragraph_format.page_break_before = True
     _border(heading, "top", ACCENT_HEX, 36, space=12)
 
     if summary.overview:
-        document.add_paragraph("Tổng quan", style="Heading 2")
+        document.add_paragraph("Tổng quan", style="Heading 3")
         box = document.add_paragraph(summary.overview)
         fmt = box.paragraph_format
         fmt.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
@@ -427,25 +496,27 @@ def _summary(document, summary: DocSummary) -> None:
         _border(box, "bottom", TINT, 4, space=8)
 
     if summary.points:
-        document.add_paragraph("Các ý chính", style="Heading 2")
+        document.add_paragraph("Các ý chính", style="Heading 3")
         for number, point in enumerate(summary.points, 1):
             item = document.add_paragraph(style=POINT_STYLE)
             _run(item, str(number), font=DISPLAY_FONT, size=14, colour=ACCENT)
             _run(item, "\t")
             item.add_run(point)
 
-    note = document.add_paragraph()
-    note.paragraph_format.space_before = Pt(16)
-    note.paragraph_format.line_spacing = Pt(12)
-    _border(note, "top", RULE_HEX, 4, space=8)
-    _run(note, AI_NOTE, size=8.5, colour=MUTED, italic=True)
+    _note(document, AI_NOTE + (" " + LAYOUT_NOTE if laid_out else ""))
 
 
 def render_docx(info: DocInfo, paragraphs: list[str],
-                summary: DocSummary | None = None) -> bytes:
-    """Nội dung file .docx. Trả về bytes để bên gọi tự ghi cho an toàn."""
+                summary: DocSummary | None = None,
+                layout: DocLayout | None = None,
+                magazine: bool = True) -> bytes:
+    """Nội dung file .docx. Trả về bytes để bên gọi tự ghi cho an toàn.
+
+    ``magazine``: dàn trang kiểu tạp chí (hai cột, chữ hoa thả, tiêu đề mục và câu
+    trích theo ``layout`` do AI đề xuất). Tắt thì ra bản một cột đơn giản.
+    """
     document = Document()
-    _styles(document)
+    _styles(document, magazine)
     _language(document)
     _quiet_proofing(document)
     _page(document, info.title)
@@ -456,19 +527,24 @@ def render_docx(info: DocInfo, paragraphs: list[str],
     props.subject = f"Chép lời từ {info.source}"
     props.language = "vi-VN"
 
-    meta = _head(document, info)
+    meta = _head(document, info, magazine)
+    laid_out = magazine and layout is not None and bool(layout.headings or layout.quotes)
 
-    # Thân bài hai cột. Ngắt vùng "liền mạch" ở cả hai đầu để Word tự cân hai
-    # cột ở trang cuối thay vì dồn hết sang cột trái.
-    body = _section_after(document, meta, WD_SECTION.CONTINUOUS)
-    _columns(body, 2)
-    quotes = summary.quotes if summary is not None else []
-    last = _body(document, paragraphs, quotes)
+    if magazine:
+        # Thân bài hai cột. Ngắt vùng "liền mạch" ở cả hai đầu để Word tự cân hai
+        # cột ở trang cuối thay vì dồn hết sang cột trái.
+        body = _section_after(document, meta, WD_SECTION.CONTINUOUS)
+        _columns(body, 2)
+        last = _body(document, paragraphs, layout, magazine)
+        tail = _section_after(document, last, WD_SECTION.CONTINUOUS)
+        _columns(tail, 1)
+    else:
+        _body(document, paragraphs, None, magazine)
 
-    tail = _section_after(document, last, WD_SECTION.CONTINUOUS)
-    _columns(tail, 1)
     if summary is not None and (summary.overview or summary.points):
-        _summary(document, summary)
+        _summary(document, summary, laid_out)
+    elif laid_out and layout.headings:
+        _note(document, LAYOUT_NOTE, space_before=10)
 
     buffer = io.BytesIO()
     document.save(buffer)

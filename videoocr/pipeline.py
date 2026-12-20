@@ -15,7 +15,7 @@ from . import audio as audio_mod
 from . import chinese, cleaner, gpu, transcript
 from .config import DEFAULT_ZH_PROMPT, Settings, resolve_model_dir
 from .document import DocInfo, render_docx, title_from_filename
-from .editor import DocumentEditor, DocSummary
+from .editor import DocLayout, DocumentEditor, DocSummary
 from .scanner import (
     DocJob,
     Job,
@@ -701,11 +701,25 @@ def _make_document(
     stage("edit", f"AI đang biên tập {len(lines)} câu…")
     paragraphs = editor.edit(
         lines, log=log, should_cancel=cancel.is_set,
-        on_progress=lambda done, total: progress(0.8 * done / total))
+        on_progress=lambda done, total: progress(0.75 * done / total))
     if cancel.is_set():
         raise Cancelled()
     if not paragraphs:
         raise TranslationError("AI không trả về đoạn văn nào.")
+
+    # Dàn trang tạp chí thuộc bước 4: AI chia mục, chọn câu trích. Hỏng thì vẫn
+    # ra file - chỉ là không có tiêu đề mục và câu trích.
+    layout: DocLayout | None = None
+    if settings.doc_magazine:
+        stage("edit", "AI đang dàn trang: chia mục, chọn câu trích…")
+        try:
+            layout = editor.layout(paragraphs, log=log)
+        except TranslationError as exc:
+            log(f"Không dàn trang được ({exc}), vẫn xuất bản hai cột không chia mục.", "warn")
+        if layout is not None and (layout.headings or layout.quotes):
+            log(f"Dàn trang: {len(layout.headings)} mục, {len(layout.quotes)} câu trích.",
+                "info")
+    progress(0.82)
 
     summary: DocSummary | None = None
     if settings.doc_summary:
@@ -723,7 +737,8 @@ def _make_document(
         duration=format_duration(duration) if duration > 0 else "",
         model=editor.client.model,
     )
-    _write_binary(render_docx(info, paragraphs, summary), job.docx)
+    _write_binary(render_docx(info, paragraphs, summary, layout=layout,
+                              magazine=settings.doc_magazine), job.docx)
     progress(1.0)
     return len(paragraphs)
 

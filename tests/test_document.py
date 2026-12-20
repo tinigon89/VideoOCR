@@ -7,15 +7,16 @@ from docx import Document
 from docx.oxml.ns import qn
 from lxml import etree
 
-from videoocr.document import (AI_NOTE, KICKER, POINT_STYLE, DocInfo, _quote_slots,
-                               render_docx, title_from_filename)
-from videoocr.editor import DocSummary
+from videoocr.document import (AI_NOTE, KICKER, LAYOUT_NOTE, POINT_STYLE, DocInfo,
+                               _place_quotes, _quote_slots, render_docx,
+                               title_from_filename)
+from videoocr.editor import DocLayout, DocSummary
 
 
-def build(summary=None, body=("Đoạn một.", "Đoạn hai.")):
+def build(summary=None, body=("Đoạn một.", "Đoạn hai."), layout=None, magazine=True):
     info = DocInfo(title="Vòng luẩn quẩn", source="phim.mp4", duration="6 phút 45 giây",
                    model="gemini-test")
-    data = render_docx(info, list(body), summary)
+    data = render_docx(info, list(body), summary, layout=layout, magazine=magazine)
     return Document(io.BytesIO(data))
 
 
@@ -105,18 +106,56 @@ def test_short_opening_paragraph_has_no_drop_cap():
 def test_pull_quotes_are_placed_between_paragraphs():
     body = [f"Đoạn số {n}." for n in range(1, 7)]
     quote = "Một câu trích đủ dài để in to giữa trang."
-    document = build(DocSummary(title="T", overview="O", points=["Ý."], quotes=[quote]),
-                     body=body)
+    document = build(body=body, layout=DocLayout(quotes=[quote]))
     paragraphs = texts(document)
     at = paragraphs.index(f"“{quote}”")
     assert paragraphs[at - 1] == "Đoạn số 3." and paragraphs[at + 1] == "Đoạn số 4."
+
+
+def test_section_headings_open_their_paragraphs():
+    body = [f"Đoạn số {n}." for n in range(1, 7)]
+    document = build(body=body, layout=DocLayout(headings={2: "Phần giữa", 4: "Phần cuối"}))
+    paragraphs = texts(document)
+    at = paragraphs.index("Phần giữa")
+    assert document.paragraphs[at].style.name == "Heading 2"
+    assert paragraphs[at + 1] == "Đoạn số 3."
+    assert paragraphs.index("Phần cuối") + 1 == paragraphs.index("Đoạn số 5.")
+    assert paragraphs[-1] == LAYOUT_NOTE      # không có trang tóm tắt thì ghi chú cuối bài
+
+
+def test_layout_note_joins_summary_note():
+    document = build(DocSummary(title="T", overview="O", points=["Ý."]),
+                     body=[f"Đoạn {n}." for n in range(6)],
+                     layout=DocLayout(headings={2: "Mục"}))
+    assert texts(document)[-1] == AI_NOTE + " " + LAYOUT_NOTE
+
+
+def test_plain_layout_is_one_column_without_magazine_touches():
+    body = [LONG] + [f"Đoạn số {n}." for n in range(2, 8)]
+    document = build(body=body, magazine=False,
+                     layout=DocLayout(headings={3: "Mục"}, quotes=["Đoạn số 4 dài đủ để trích."]))
+    paragraphs = texts(document)
+    assert paragraphs[0] == "Vòng luẩn quẩn" and KICKER not in paragraphs
+    assert LONG in paragraphs and "Mục" not in paragraphs
+    xml = document.element.xml
+    assert "w:dropCap" not in xml
+    assert len(document.sections) == 1
 
 
 def test_quote_slots_spread_and_skip_short_texts():
     assert _quote_slots(3, 2) == []
     assert _quote_slots(9, 2) == [3, 6]
     assert _quote_slots(6, 0) == []
+    assert _quote_slots(9, 2, avoid={3}) == [4, 6]     # không chen ngay trước tiêu đề mục
 
 
 def test_title_from_filename(tmp_path):
     assert title_from_filename(tmp_path / "bai_giang-so_1.mp4") == "bai giang so 1"
+
+
+def test_pull_quote_keeps_away_from_its_own_paragraph():
+    body = [f"Đoạn số {n} có câu riêng của đoạn {n}." for n in range(8)]
+    quote = "Đoạn số 4 có câu riêng của đoạn 4."
+    placed = _place_quotes(body, [quote])
+    (spot,) = placed
+    assert not 3 <= spot <= 6         # không đứng sát trước hay sau đoạn số 4

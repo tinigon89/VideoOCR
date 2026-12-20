@@ -93,14 +93,16 @@ def _shorten(text: str, limit: int) -> str:
     return text[: keep // 2] + "…" + text[-(keep - keep // 2):]
 
 
-def steps_for(mode: str, translate: bool, summary: bool) -> list[tuple[str, str, bool]]:
+def steps_for(mode: str, translate: bool, summary: bool,
+              magazine: bool = False) -> list[tuple[str, str, bool]]:
     """Các bước quy trình của một chế độ: (khoá, nhãn, có chạy không)."""
     if mode == "docx":
         return [
             ("scan", "Quét thư mục", True),
             ("transcribe", "Nhận dạng lời nói", True),
             ("txt", "Tách bản thô .txt", True),
-            ("edit", "AI sửa chính tả, chia đoạn", True),
+            ("edit", "AI biên tập, dàn trang" if magazine
+             else "AI sửa chính tả, chia đoạn", True),
             ("summary", "Tóm tắt ý chính", summary),
             ("docx", "Xuất file .docx", True),
         ]
@@ -467,10 +469,16 @@ class App(ttk.Frame):
                              state="readonly", width=30, style="Card.TCombobox")
         combo.grid(row=0, column=1, sticky="w")
         combo.bind("<<ComboboxSelected>>", lambda _e: self._on_language_change("docx"))
+        checks = ttk.Frame(card, style="OnCard.TFrame")
+        checks.grid(row=1, column=0, columnspan=4, sticky="w", pady=(8, 0))
+        self.var_doc_magazine = tk.BooleanVar(value=True)
+        ttk.Checkbutton(checks, text="Dàn trang kiểu tạp chí (AI chia mục, chọn câu trích)",
+                        variable=self.var_doc_magazine,
+                        style="OnCard.TCheckbutton").grid(row=0, column=0, sticky="w")
         self.var_doc_summary = tk.BooleanVar(value=True)
-        ttk.Checkbutton(card, text="Thêm trang tóm tắt ý chính", variable=self.var_doc_summary,
-                        style="OnCard.TCheckbutton").grid(row=1, column=0, columnspan=4,
-                                                          sticky="w", pady=(8, 0))
+        ttk.Checkbutton(checks, text="Thêm trang tóm tắt ý chính", variable=self.var_doc_summary,
+                        style="OnCard.TCheckbutton").grid(row=0, column=1, sticky="w",
+                                                          padx=(18, 0))
         self.btn_reedit = ttk.Button(card, text="Biên tập lại từ .txt",
                                      command=self._reedit_documents,
                                      style="CardRounded.TButton")
@@ -923,7 +931,8 @@ class App(ttk.Frame):
         if self._running():
             return
         self.sidebar.set_steps(steps_for(self.mode, self.var_translate.get(),
-                                         self.var_doc_summary.get()))
+                                         self.var_doc_summary.get(),
+                                         self.var_doc_magazine.get()))
 
     # ----- quét thư mục ---------------------------------------------------
 
@@ -1306,6 +1315,7 @@ class App(ttk.Frame):
         self.var_local_url.set(s.local_url or LOCAL_URL)
         self.var_local_model.set(s.local_model)
         self.var_doc_summary.set(s.doc_summary)
+        self.var_doc_magazine.set(s.doc_magazine)
 
         self.prompt_box.delete("1.0", "end")
         self.prompt_box.insert("1.0", s.translate_prompt)
@@ -1324,7 +1334,7 @@ class App(ttk.Frame):
         for var in (self.var_language, self.var_doc_language, self.var_model,
                     self.var_translate, self.var_gemini_model, self.var_provider):
             var.trace_add("write", lambda *_: self._refresh_advice())
-        for var in (self.var_translate, self.var_doc_summary):
+        for var in (self.var_translate, self.var_doc_summary, self.var_doc_magazine):
             var.trace_add("write", lambda *_: self._refresh_steps())
         self._apply_provider()
         self._apply_mode()
@@ -1359,6 +1369,7 @@ class App(ttk.Frame):
         s.language = dict(LANGUAGES).get(self.var_language.get())
         s.doc_language = dict(LANGUAGES).get(self.var_doc_language.get())
         s.doc_summary = self.var_doc_summary.get()
+        s.doc_magazine = self.var_doc_magazine.get()
         s.doc_notes = self.notes_box.get("1.0", "end").strip()
         s.chinese_variant = dict(CHINESE_VARIANTS).get(self.var_variant.get(), "s")
         s.mode = self.mode
@@ -1464,7 +1475,8 @@ class App(ttk.Frame):
         self._busy(True)
         self.var_status.set(status)
         self._start_clock()
-        self.sidebar.set_steps(steps_for(mode, settings.translate_enabled, settings.doc_summary))
+        self.sidebar.set_steps(steps_for(mode, settings.translate_enabled, settings.doc_summary,
+                                         settings.doc_magazine))
         self._step("scan")
 
         def work() -> None:

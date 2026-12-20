@@ -505,6 +505,11 @@ class FakeEditor:
         from videoocr.editor import DocSummary
         return DocSummary(title="Tiêu đề thử", overview="Tổng quan.", points=["Ý một."])
 
+    def layout(self, paragraphs, log=None):
+        from videoocr.editor import DocLayout
+        self.laid_out = list(paragraphs)
+        return DocLayout(headings={1: "Mục thử"} if len(paragraphs) > 2 else {})
+
 
 @pytest.fixture
 def stub_editor(monkeypatch):
@@ -602,7 +607,9 @@ class TestDocuments:
         events = []
         pipeline.run_documents(doc_settings(folder), emit=events.append)
         stages = [e.stage for e in events if e.kind == "stage" and e.path.name == "phim1.mp4"]
-        assert stages == ["txt", "edit", "summary", "docx"]
+        # Dàn trang cũng thuộc bước "edit" nên bước này có thể báo hai lần liền.
+        steps = [s for i, s in enumerate(stages) if i == 0 or s != stages[i - 1]]
+        assert steps == ["txt", "edit", "summary", "docx"]
 
     def test_no_summary_skips_summary_stage(self, stub_environment, stub_editor, folder):
         events = []
@@ -636,3 +643,26 @@ class TestLocalAi:
         events = []
         settings = make_settings(folder, translate_enabled=True, gemini_keys=[])
         assert pipeline._make_translator(settings, events.append) is None
+
+
+class TestMagazineOption:
+    def test_magazine_layout_is_asked_from_ai(self, stub_environment, stub_editor, folder):
+        pipeline.run_documents(doc_settings(folder))
+        assert hasattr(stub_editor["instance"], "laid_out")
+
+    def test_plain_option_skips_ai_layout(self, stub_environment, stub_editor, folder):
+        import io
+        from docx import Document
+        pipeline.run_documents(doc_settings(folder, doc_magazine=False))
+        assert not hasattr(stub_editor["instance"], "laid_out")
+        document = Document(io.BytesIO((folder / "phim1.docx").read_bytes()))
+        assert len(document.sections) == 1
+
+    def test_layout_failure_still_writes_docx(self, stub_environment, stub_editor, folder,
+                                              monkeypatch):
+        def broken(self, paragraphs, log=None):
+            raise pipeline.TranslationError("hỏng")
+        monkeypatch.setattr(FakeEditor, "layout", broken)
+        summary = pipeline.run_documents(doc_settings(folder))
+        assert len(summary.done) == 2
+        assert (folder / "phim1.docx").exists()
