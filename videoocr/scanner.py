@@ -7,6 +7,11 @@ Sơ đồ file của một video:
   vào thư mục là biết ngay file nào đã xong file nào còn dở.
 * ``phim.srt`` - bản cuối cùng, cái mà trình phát sẽ dùng. Có bật dịch thì đây
   là tiếng Việt, không bật thì chính là bản nguyên ngữ.
+
+Chế độ văn bản có sơ đồ riêng:
+
+* ``phim.txt`` - bản chép lời thô, mỗi dòng một câu, đúng như máy nghe được.
+* ``phim.docx`` - bản đã qua AI biên tập, chia đoạn, kèm trang tóm tắt.
 """
 
 from __future__ import annotations
@@ -15,7 +20,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from .config import STT_SUFFIX, VIDEO_EXTENSIONS
+from .config import DOCX_SUFFIX, STT_SUFFIX, TXT_SUFFIX, VIDEO_EXTENSIONS
 
 
 @dataclass(frozen=True)
@@ -23,6 +28,16 @@ class Job:
     video: Path
     stt: Path           # bản nguyên ngữ, trung gian
     srt: Path           # bản cuối cùng
+    needs_transcribe: bool = True
+
+
+@dataclass(frozen=True)
+class DocJob:
+    """Một video cần làm ở chế độ văn bản."""
+
+    video: Path
+    txt: Path           # bản chép lời thô
+    docx: Path          # tài liệu đã biên tập
     needs_transcribe: bool = True
 
 
@@ -37,6 +52,10 @@ class Entry:
     has_stt: bool
     has_srt: bool
     relative: str      # đường dẫn tương đối so với thư mục gốc, để hiện cho gọn
+    txt: Path | None = None
+    docx: Path | None = None
+    has_txt: bool = False
+    has_docx: bool = False
 
 
 def srt_path_for(video: Path) -> Path:
@@ -47,6 +66,16 @@ def srt_path_for(video: Path) -> Path:
 def stt_path_for(video: Path) -> Path:
     """video.mp4 -> video.stt, bản nguyên ngữ trung gian."""
     return video.with_suffix(STT_SUFFIX)
+
+
+def txt_path_for(video: Path) -> Path:
+    """video.mp4 -> video.txt, bản chép lời thô."""
+    return video.with_suffix(TXT_SUFFIX)
+
+
+def docx_path_for(video: Path) -> Path:
+    """video.mp4 -> video.docx, tài liệu đã biên tập."""
+    return video.with_suffix(DOCX_SUFFIX)
 
 
 def has_subtitle(path: Path) -> bool:
@@ -126,6 +155,29 @@ def plan_jobs(videos: list[Path], overwrite: bool = False) -> tuple[list[Job], l
     return todo, skipped
 
 
+def plan_documents(videos: list[Path], overwrite: bool = False
+                   ) -> tuple[list[DocJob], list[Path]]:
+    """Như ``plan_jobs`` nhưng cho chế độ văn bản.
+
+    Đã có .txt thì không nhận dạng lại, chỉ làm lại phần biên tập và xuất file.
+    Ghi đè thì làm lại cả hai, vì người dùng muốn kết quả mới từ đầu.
+    """
+    todo: list[DocJob] = []
+    skipped: list[Path] = []
+
+    for video in videos:
+        txt, docx = txt_path_for(video), docx_path_for(video)
+        if has_subtitle(docx) and not overwrite:
+            skipped.append(video)
+            continue
+        todo.append(DocJob(
+            video=video, txt=txt, docx=docx,
+            needs_transcribe=overwrite or not has_subtitle(txt),
+        ))
+
+    return todo, skipped
+
+
 def scan_entries(root: Path, recursive: bool = True) -> list[Entry]:
     """Danh sách video kèm dung lượng và tình trạng phụ đề, để hiện lên bảng."""
     entries: list[Entry] = []
@@ -141,6 +193,7 @@ def scan_entries(root: Path, recursive: bool = True) -> list[Entry]:
             relative = video.name
 
         stt, srt = stt_path_for(video), srt_path_for(video)
+        txt, docx = txt_path_for(video), docx_path_for(video)
         entries.append(Entry(
             video=video,
             stt=stt,
@@ -149,6 +202,10 @@ def scan_entries(root: Path, recursive: bool = True) -> list[Entry]:
             has_stt=has_subtitle(stt),
             has_srt=has_subtitle(srt),
             relative=relative,
+            txt=txt,
+            docx=docx,
+            has_txt=has_subtitle(txt),
+            has_docx=has_subtitle(docx),
         ))
 
     return entries

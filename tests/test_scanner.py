@@ -195,3 +195,30 @@ class TestScanEntries:
 
     def test_empty_folder(self, tmp_path):
         assert scan_entries(tmp_path) == []
+
+
+class TestPlanDocuments:
+    def test_txt_means_no_transcription(self, tmp_path):
+        from videoocr.scanner import plan_documents
+        video = tmp_path / "a.mp4"
+        video.write_bytes(b"x")
+        (tmp_path / "a.txt").write_text("câu", encoding="utf-8")
+        todo, skipped = plan_documents([video])
+        assert not skipped and todo[0].needs_transcribe is False
+        assert todo[0].docx == tmp_path / "a.docx"
+
+    def test_existing_docx_is_skipped_unless_overwrite(self, tmp_path):
+        from videoocr.scanner import plan_documents
+        video = tmp_path / "a.mp4"
+        video.write_bytes(b"x")
+        (tmp_path / "a.docx").write_bytes(b"x")
+        assert plan_documents([video]) == ([], [video])
+        todo, _ = plan_documents([video], overwrite=True)
+        assert todo[0].needs_transcribe is True
+
+    def test_entries_report_document_files(self, tmp_path):
+        from videoocr.scanner import scan_entries
+        (tmp_path / "a.mp4").write_bytes(b"x")
+        (tmp_path / "a.txt").write_text("câu", encoding="utf-8")
+        entry = scan_entries(tmp_path)[0]
+        assert entry.has_txt and not entry.has_docx

@@ -1,17 +1,18 @@
 """Bảng màu, font và kiểu widget cho giao diện.
 
-Lấy hệ màu và nhịp bố cục của iOS: nền xám nhạt, nội dung nằm trong các thẻ
-trắng bo góc mượt, chữ phân ba cấp đậm nhạt, một màu xanh duy nhất cho hành
-động. Góc bo bằng đường siêu ellipse (xem ``rounded.py``) chứ không phải cung
-tròn - đó là khác biệt giữa bo tròn thường và bo mượt kiểu iOS.
+Hướng thiết kế: một bàn làm việc yên tĩnh cho việc chạy hàng giờ. Thanh bên
+màu mực xanh đậm giữ phần điều hướng và **quy trình** của chế độ đang chọn -
+đó là chỗ duy nhất được phép nổi bật, vì nó trả lời câu hỏi người dùng hỏi
+nhiều nhất: "đang làm tới bước nào?". Phần còn lại là nền xám khoáng nhạt với
+các thẻ trắng, một màu hành động duy nhất là xanh mòng két đậm.
 
-Hai quyết định đáng nói:
+Hai quyết định kỹ thuật giữ từ bản trước:
 
 * Dùng theme ``clam`` làm nền thay vì ``vista``. Theme gốc của Windows bỏ qua
   gần hết thuộc tính màu mà ttk khai báo, và không cho thay phần tử bằng ảnh.
-* **Màu chỉ dành cho trạng thái và hành động.** Cả cửa sổ giữ xám trung tính,
-  chỗ có màu là cột trạng thái và nút Bắt đầu. Liếc mắt từ xa là thấy ngay file
-  nào xong, file nào hỏng - đúng cái người dùng cần khi để app chạy hàng giờ.
+* **Màu trạng thái tách khỏi màu hành động.** Chấm trạng thái dùng bộ màu cố
+  định đã kiểm mù màu; "đang chạy" là xanh dương để không lẫn với nút xanh
+  mòng két và với xanh lá "đã xong".
 """
 
 from __future__ import annotations
@@ -23,59 +24,54 @@ from tkinter import ttk
 from . import rounded
 
 # --- màu -----------------------------------------------------------------
-# Mọi con số dưới đây đều do máy đo, không phải ước lượng bằng mắt: tương phản
-# WCAG cho chữ, và công cụ kiểm bảng màu của skill dataviz cho màu trạng thái
-# (mô phỏng mù màu đỏ-lục, khoảng cách màu OKLab).
+# Tỉ lệ tương phản WCAG đo bằng máy, ghi ngay cạnh từng cặp màu dùng cho chữ.
 
-INK = "#1C1C1E"        # chữ chính               17,0:1 trên thẻ trắng
-SECONDARY = "#3C3C43"  # chữ phụ, nhãn ô nhập     9,8:1 trên nền xám
-MUTED = SECONDARY      # tên cũ, giữ cho các chỗ đang dùng
-FAINT = "#636366"      # chú thích                5,4:1 trên nền xám (cũ 2,9:1 - trượt)
-LINE = "#D1D1D6"
-HAIRLINE = "#E3E3E8"
-SURFACE = "#F2F2F7"    # nền cửa sổ, systemGroupedBackground của iOS
+INK = "#14201E"        # chữ chính                 16,7:1 trên trắng
+SECONDARY = "#3E4D4A"  # nhãn ô nhập                7,9:1 trên nền
+MUTED = SECONDARY
+FAINT = "#566562"      # chú thích                 5,5:1 trên nền
+LINE = "#CFD9D6"
+HAIRLINE = "#E1E8E6"
+SURFACE = "#EFF3F2"    # nền cửa sổ
 PANEL = "#FFFFFF"      # thẻ nội dung
-ZEBRA = "#F7F7FA"
-SELECT = "#DCE8F8"
+ZEBRA = "#F6F8F8"
+SELECT = "#D6EBE6"
 
-# Xanh iOS gốc #007AFF chỉ đạt 4,0:1 với chữ trắng - trượt chuẩn cho nút chữ
-# đậm cỡ 10. Hạ một bậc về #0066D6 được 5,4:1 mà vẫn giữ đúng sắc xanh iOS.
-ACCENT = "#0066D6"
-ACCENT_DEEP = "#0052AD"
-ACCENT_SOFT = "#EAF2FD"
-# Rãnh của vòng tiến độ là một bậc nhạt của chính màu xanh (luật "meter" của
-# dataviz), để phần đã chạy và phần còn lại đọc thành một khối liền.
-ACCENT_TRACK = "#D1E3F8"
+# Thanh bên.
+SIDEBAR = "#16302C"
+SIDEBAR_HOVER = "#1E3D38"
+SIDEBAR_ACTIVE = "#254A44"
+SIDEBAR_TEXT = "#E8F1EE"     # 12,2:1 trên nền thanh bên
+SIDEBAR_MUTED = "#A3BCB6"    # 7,0:1
+SIDEBAR_FAINT = "#7F9993"    # 4,6:1 - chỉ dùng cho bước đã tắt, luôn kèm chữ "tắt"
+SIDEBAR_GLOW = "#6FD3C1"     # vạch chọn và bước đang chạy, 7,9:1
 
-# Màu trạng thái: bộ cố định của dataviz. Cam và đỏ cũ chỉ cách nhau ΔE 1,2
-# khi mô phỏng mù màu đỏ-lục - không phân biệt nổi. Bộ này đạt ΔE 11,3.
-# Màu trạng thái luôn đi kèm nhãn chữ, không bao giờ đứng một mình; vàng cảnh
-# báo dưới 3:1 trên nền sáng là cố ý và được bù bằng chính cái nhãn đó.
+# Màu hành động.
+ACCENT = "#0E6A5F"           # chữ trắng trên nền này 6,5:1
+ACCENT_DEEP = "#0A5249"
+ACCENT_SOFT = "#E2F1EE"
+ACCENT_TRACK = "#CDE4DF"     # rãnh vòng tiến độ: bậc nhạt của chính màu chạy
+
+# Màu trạng thái: bộ cố định đã kiểm mù màu đỏ-lục, luôn đi kèm nhãn chữ.
 GOOD = "#0CA30C"
 WARNING = "#FAB219"
 CRITICAL = "#D03B3B"
-NEUTRAL = "#C7C7CC"
+RUNNING = "#2F6FDB"
+NEUTRAL = "#C3CCCA"
 
-# Chấm trạng thái trong bảng. Chữ trong bảng giữ màu mực, chỉ chấm mang màu.
 STATUS_DOTS = {
     "todo": NEUTRAL,
     "wait": WARNING,
-    "running": ACCENT,
+    "running": RUNNING,
     "have": GOOD,
     "error": CRITICAL,
 }
-# Nền nhạt cho dòng đang chạy và dòng lỗi, để mắt tìm thấy ngay.
 ROW_TINTS = {
-    "running": ACCENT_SOFT,
+    "running": "#E8F0FC",
     "error": "#FCEEEE",
 }
-STATE_COLORS = STATUS_DOTS   # tên cũ
 
-# Chữ trong nhật ký phải đủ tương phản để đọc, nên không dùng thẳng màu trạng
-# thái (xanh lá 3,4:1, vàng 1,8:1) mà dùng bậc đậm của cùng sắc.
-# Bậc đậm của cam cảnh báo, đủ tương phản để làm chữ (vàng trạng thái chỉ 1,8:1).
 WARN_TEXT = "#8A5A00"
-
 LOG_COLORS = {
     "info": INK,
     "warn": WARN_TEXT,
@@ -84,24 +80,26 @@ LOG_COLORS = {
 }
 
 # --- hình khối ------------------------------------------------------------
-R_BUTTON = 9         # nút
-R_FIELD = 9          # ô nhập
-R_CARD = 13          # thẻ bọc bảng và nhật ký
+R_BUTTON = 8
+R_FIELD = 8
+R_CARD = 12
 BAR_THICKNESS = 8
 
 # --- font -----------------------------------------------------------------
-# Chữ đơn cách cho số liệu, mốc thời gian và nhật ký: đó là ngôn ngữ vốn có của
-# nghề phụ đề, và cột số canh thẳng hàng thì dễ đọc hơn hẳn.
-UI = "Segoe UI"
-UI_SEMIBOLD = "Segoe UI Semibold"   # con số lớn: đậm vừa, không đậm hẳn
+# Bahnschrift (họ DIN của Windows) cho tiêu đề và con số lớn: gọn, có tính kỹ
+# thuật, đủ dấu tiếng Việt. Segoe UI Variable cho chữ thường. Chữ đơn cách chỉ
+# dùng ở nhật ký, nơi canh cột thật sự có ích.
+DISPLAY = "Bahnschrift SemiBold"
+UI = "Segoe UI Variable Text"
+UI_FALLBACK = "Segoe UI"
 MONO = "Cascadia Mono"
 
-SIZE_HINT = 9       # cũ 8 - quá nhỏ, là một nửa lý do chữ khó đọc
+SIZE_HINT = 9
 SIZE_BODY = 10
 SIZE_TITLE = 11
 SIZE_STATUS = 12
-SIZE_LARGE_TITLE = 20   # tiêu đề lớn đầu cửa sổ, kiểu iOS
-HERO_PX = 48            # con số chủ đạo trong vòng tiến độ, >= 48px theo dataviz
+SIZE_PAGE_TITLE = 19
+HERO_PX = 46
 
 
 def pick_font(preferred: str, fallback: str) -> str:
@@ -113,9 +111,10 @@ def pick_font(preferred: str, fallback: str) -> str:
 
 def apply(root: tk.Misc) -> dict[str, str]:
     """Dựng toàn bộ kiểu widget. Trả về tên font thật sự dùng được."""
-    ui = pick_font(UI, "Arial")
-    semibold = pick_font(UI_SEMIBOLD, ui)
+    ui = pick_font(UI, pick_font(UI_FALLBACK, "Arial"))
+    display = pick_font(DISPLAY, pick_font("Segoe UI Semibold", ui))
     mono = pick_font(MONO, "Consolas")
+    fonts = {"ui": ui, "display": display, "mono": mono, "semibold": display}
 
     rounded.forget_images()
     style = ttk.Style(root)
@@ -126,42 +125,36 @@ def apply(root: tk.Misc) -> dict[str, str]:
                     font=(ui, SIZE_BODY), borderwidth=0, focuscolor=SURFACE)
     style.configure("TFrame", background=SURFACE)
     style.configure("TLabel", background=SURFACE, foreground=INK)
-    style.configure("Muted.TLabel", foreground=MUTED)
+    style.configure("Muted.TLabel", foreground=SECONDARY)
     style.configure("Hint.TLabel", foreground=FAINT, font=(ui, SIZE_HINT))
     style.configure("Warn.TLabel", foreground=WARN_TEXT, font=(ui, SIZE_HINT))
-    style.configure("Status.TLabel", font=(ui, SIZE_STATUS))
-    style.configure("Clock.TLabel", foreground=MUTED, font=(mono, SIZE_HINT))
-    style.configure("Summary.TLabel", foreground=MUTED, font=(mono, SIZE_HINT))
 
-    # Nhãn nằm trên thẻ trắng phải đổi nền theo, nếu không có mảng xám lạc lõng.
-    style.configure("OnCard.TLabel", background=PANEL)
+    style.configure("PageTitle.TLabel", foreground=INK, font=(display, SIZE_PAGE_TITLE))
+    style.configure("PageLead.TLabel", foreground=FAINT, font=(ui, SIZE_BODY))
+
+    # Nhãn nằm trên thẻ trắng phải đổi nền theo.
+    style.configure("OnCard.TFrame", background=PANEL)
+    style.configure("OnCard.TLabel", background=PANEL, foreground=INK)
     style.configure("CardTitle.TLabel", background=PANEL, foreground=INK,
-                    font=(ui, SIZE_TITLE, "bold"))
-    style.configure("CardMuted.TLabel", background=PANEL, foreground=MUTED)
+                    font=(display, SIZE_STATUS))
+    style.configure("CardMuted.TLabel", background=PANEL, foreground=SECONDARY)
     style.configure("CardHint.TLabel", background=PANEL, foreground=FAINT,
                     font=(ui, SIZE_HINT))
-    # Khung con nằm trong thẻ: chỉ là nền trắng. Dùng lại Card.TFrame cho khung
-    # con thì mỗi khung lại vẽ thêm một thẻ có viền lồng vào nhau.
-    style.configure("OnCard.TFrame", background=PANEL)
-
-    # Tiêu đề lớn đầu cửa sổ, kiểu large title của iOS.
-    style.configure("LargeTitle.TLabel", foreground=INK,
-                    font=(ui, SIZE_LARGE_TITLE, "bold"))
-    style.configure("Subtitle.TLabel", foreground=FAINT, font=(ui, SIZE_BODY))
+    style.configure("CardWarn.TLabel", background=PANEL, foreground=WARN_TEXT,
+                    font=(ui, SIZE_HINT))
 
     # Thẻ Tiến độ.
     style.configure("TileLabel.TLabel", background=PANEL, foreground=FAINT,
                     font=(ui, SIZE_HINT))
     style.configure("TileValue.TLabel", background=PANEL, foreground=INK,
-                    font=(semibold, SIZE_STATUS))
+                    font=(display, SIZE_STATUS))
     style.configure("FileName.TLabel", background=PANEL, foreground=INK,
                     font=(ui, SIZE_BODY))
     style.configure("Stage.TLabel", background=PANEL, foreground=SECONDARY,
                     font=(ui, SIZE_HINT))
 
-    # Bảng trống: một lời mời hành động thay vì một khoảng trắng.
     style.configure("EmptyTitle.TLabel", background=PANEL, foreground=INK,
-                    font=(ui, SIZE_TITLE, "bold"))
+                    font=(display, SIZE_STATUS))
     style.configure("EmptyHint.TLabel", background=PANEL, foreground=FAINT,
                     font=(ui, SIZE_BODY))
 
@@ -173,76 +166,54 @@ def apply(root: tk.Misc) -> dict[str, str]:
     style.configure("TPanedwindow", background=SURFACE)
     style.configure("Sash", sashthickness=10, gripcount=0)
 
-    rounded.bar_style(style, "Pill.Horizontal.TProgressbar", BAR_THICKNESS,
-                      SURFACE, LINE, ACCENT)
-    # Thanh nằm trên thẻ trắng: rãnh là bậc nhạt của chính màu xanh.
     rounded.bar_style(style, "CardPill.Horizontal.TProgressbar", BAR_THICKNESS,
                       PANEL, ACCENT_TRACK, ACCENT)
     rounded.card_style(style, "Card.TFrame", R_CARD, SURFACE, PANEL, HAIRLINE)
 
-    # clam vẽ viền đen quanh Treeview qua bordercolor, phải tô trùng màu thẻ.
     style.configure("Cue.Treeview", background=PANEL, fieldbackground=PANEL,
                     foreground=INK, rowheight=30, borderwidth=0, relief="flat",
                     bordercolor=PANEL, lightcolor=PANEL, darkcolor=PANEL,
                     font=(ui, SIZE_BODY))
     style.map("Cue.Treeview",
               background=[("selected", SELECT)], foreground=[("selected", INK)])
-    style.configure("Cue.Treeview.Heading", background=PANEL, foreground=MUTED,
+    style.configure("Cue.Treeview.Heading", background=PANEL, foreground=SECONDARY,
                     relief="flat", borderwidth=0, padding=(10, 9),
                     font=(ui, SIZE_HINT, "bold"))
     style.map("Cue.Treeview.Heading", background=[("active", ZEBRA)])
 
     style.configure("Vertical.TScrollbar", background=LINE, troughcolor=PANEL,
-                    bordercolor=PANEL, arrowcolor=MUTED, gripcount=0,
+                    bordercolor=PANEL, arrowcolor=SECONDARY, gripcount=0,
                     arrowsize=12, width=11)
     style.map("Vertical.TScrollbar", background=[("active", FAINT)])
 
-    return {"ui": ui, "mono": mono, "semibold": semibold}
+    return fonts
 
 
 def _buttons(style: ttk.Style, ui: str) -> None:
     # Tất cả kiểu bo góc mang tên riêng. Đừng thay layout của kiểu gốc
     # (TButton, TEntry, TCombobox, TCheckbutton): ttk còn dùng chúng cho
-    # bộ phận bên trong Treeview, Combobox và PanedWindow, thay là hỏng
-    # dây chuyền và cả cửa sổ vẽ ra trống trơn.
-    # Nút thường: thẻ trắng bo mượt, viền mảnh - như nút trong bảng cài đặt iOS.
-    rounded.button_style(
-        style, "Rounded.TButton", R_BUTTON, SURFACE,
-        {
-            "": (PANEL, LINE),
-            "active": (ACCENT_SOFT, ACCENT),
-            "pressed": (LINE, LINE),
-            "disabled": (SURFACE, HAIRLINE),
-        },
-        padding=(13, 7),
-    )
-    style.configure("Rounded.TButton", foreground=INK, font=(ui, SIZE_BODY),
-                    anchor="center")
-    style.map("Rounded.TButton", foreground=[("disabled", FAINT)])
+    # bộ phận bên trong Treeview, Combobox và PanedWindow.
+    for name, background in (("Rounded.TButton", SURFACE), ("CardRounded.TButton", PANEL)):
+        rounded.button_style(
+            style, name, R_BUTTON, background,
+            {
+                "": (PANEL, LINE),
+                "active": (ACCENT_SOFT, ACCENT),
+                "pressed": (LINE, LINE),
+                "disabled": (background, HAIRLINE),
+            },
+            padding=(13, 7),
+        )
+        style.configure(name, foreground=INK, font=(ui, SIZE_BODY), anchor="center")
+        style.map(name, foreground=[("disabled", FAINT)])
 
-    # Nút hành động chính: chỗ duy nhất ngoài cột trạng thái được phép có màu.
-    rounded.button_style(
-        style, "Accent.TButton", R_BUTTON, SURFACE,
-        {
-            "": (ACCENT, ACCENT),
-            "active": (ACCENT_DEEP, ACCENT_DEEP),
-            "pressed": (ACCENT_DEEP, ACCENT_DEEP),
-            "disabled": ("#B9D4F7", "#B9D4F7"),
-        },
-        padding=(24, 10),
-    )
-    style.configure("Accent.TButton", foreground="#FFFFFF", anchor="center",
-                    font=(ui, SIZE_BODY, "bold"))
-    style.map("Accent.TButton", foreground=[("disabled", "#FFFFFF")])
-
-    # Cùng hai nút ấy nhưng nằm trên thẻ trắng - góc phải trộn với nền trắng.
     rounded.button_style(
         style, "CardAccent.TButton", R_BUTTON, PANEL,
         {
             "": (ACCENT, ACCENT),
             "active": (ACCENT_DEEP, ACCENT_DEEP),
             "pressed": (ACCENT_DEEP, ACCENT_DEEP),
-            "disabled": ("#B9CFEA", "#B9CFEA"),
+            "disabled": ("#B5D3CD", "#B5D3CD"),
         },
         padding=(24, 11),
     )
@@ -250,21 +221,7 @@ def _buttons(style: ttk.Style, ui: str) -> None:
                     font=(ui, SIZE_TITLE, "bold"))
     style.map("CardAccent.TButton", foreground=[("disabled", "#FFFFFF")])
 
-    rounded.button_style(
-        style, "CardRounded.TButton", R_BUTTON, PANEL,
-        {
-            "": (PANEL, LINE),
-            "active": (ACCENT_SOFT, ACCENT),
-            "pressed": (LINE, LINE),
-            "disabled": (PANEL, HAIRLINE),
-        },
-        padding=(13, 8),
-    )
-    style.configure("CardRounded.TButton", foreground=INK, anchor="center",
-                    font=(ui, SIZE_BODY))
-    style.map("CardRounded.TButton", foreground=[("disabled", FAINT)])
-
-    # Nút nhỏ trên thẻ: chỉ là chữ xanh, không khung - kiểu nút phụ của iOS.
+    # Nút phụ trên thẻ: chữ xanh, không khung.
     rounded.button_style(
         style, "Quiet.TButton", R_BUTTON, PANEL,
         {
@@ -281,20 +238,26 @@ def _buttons(style: ttk.Style, ui: str) -> None:
 
 
 def _fields(style: ttk.Style) -> None:
-    rounded.field_style(style, "Rounded.TEntry", R_FIELD, SURFACE, PANEL, LINE, ACCENT,
-                        padding=(10, 7))
-    style.configure("Rounded.TEntry", foreground=INK, insertcolor=INK,
-                    selectbackground=SELECT, selectforeground=INK)
+    for prefix, background in (("Rounded", SURFACE), ("Card", PANEL)):
+        rounded.field_style(style, f"{prefix}.TEntry", R_FIELD, background, PANEL,
+                            LINE, ACCENT, padding=(10, 7))
+        style.configure(f"{prefix}.TEntry", foreground=INK, insertcolor=INK,
+                        selectbackground=SELECT, selectforeground=INK)
 
-    rounded.field_style(style, "Rounded.TCombobox", R_FIELD, SURFACE, PANEL, LINE, ACCENT,
-                        padding=(10, 6), arrow=True)
-    style.configure("Rounded.TCombobox", foreground=INK, arrowcolor=MUTED,
-                    selectbackground=PANEL, selectforeground=INK)
-    style.map("Rounded.TCombobox", foreground=[("disabled", FAINT)])
+        rounded.field_style(style, f"{prefix}.TCombobox", R_FIELD, background, PANEL,
+                            LINE, ACCENT, padding=(10, 6), arrow=True)
+        # Ô mũi tên của clam có nền và viền riêng; tô trùng màu ô cho liền một khối.
+        style.configure(f"{prefix}.TCombobox", foreground=INK, arrowcolor=SECONDARY,
+                        selectbackground=PANEL, selectforeground=INK,
+                        background=PANEL, bordercolor=PANEL, lightcolor=PANEL,
+                        darkcolor=PANEL, arrowsize=13)
+        style.map(f"{prefix}.TCombobox", foreground=[("disabled", FAINT)],
+                  fieldbackground=[("readonly", PANEL)],
+                  background=[("active", PANEL), ("pressed", PANEL), ("readonly", PANEL)])
 
     style.configure("TSpinbox", fieldbackground=PANEL, background=PANEL,
                     foreground=INK, bordercolor=LINE, lightcolor=LINE,
-                    darkcolor=LINE, arrowcolor=MUTED, padding=5)
+                    darkcolor=LINE, arrowcolor=SECONDARY, padding=5)
 
 
 def _checks(style: ttk.Style) -> None:

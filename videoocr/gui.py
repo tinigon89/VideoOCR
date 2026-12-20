@@ -3,9 +3,17 @@
 Phần xử lý nặng chạy ở thread riêng và đẩy sự kiện qua queue; cửa sổ chỉ đọc
 queue định kỳ. Nhờ vậy giao diện không bị đơ trong lúc nhận dạng.
 
-Bố cục lấy bảng danh sách làm trung tâm - đó là thứ người dùng nhìn suốt cả
-tiếng đồng hồ khi để app chạy. Hai khung thiết lập gập lại được, và khi gập thì
-tiêu đề hiện luôn thiết lập đang dùng, để gập rồi vẫn biết mình sắp chạy bằng gì.
+Bố cục ba cột:
+
+* **Thanh bên** chọn chế độ (Phụ đề / Văn bản), hiện các bước quy trình của
+  chế độ đó - bước đang chạy sáng lên - và dẫn tới hai trang cài đặt.
+* **Cột giữa** là trang đang mở. Trang chế độ gồm một thẻ tuỳ chọn ngắn và
+  bảng danh sách video, thứ người dùng nhìn suốt hàng giờ. Nhật ký nằm dưới
+  cùng, ranh giới kéo được bằng chuột.
+* **Thẻ Tiến độ** bên phải, kèm nút hành động chính.
+
+Cài đặt ít khi đổi (model Whisper, API key, hướng dẫn cho AI) dời hẳn sang
+trang riêng, để trang chế độ không phải gập mở khung nào cho vừa màn hình.
 """
 
 from __future__ import annotations
@@ -37,17 +45,34 @@ from .scanner import Entry, format_size, has_subtitle, scan_entries
 from .translator import SUGGESTED_MODELS, check_key, fetch_models
 
 POLL_INTERVAL_MS = 100
+SIDEBAR_WIDTH = 232
+PROGRESS_WIDTH = 296
 
-# Hai cột trạng thái: bản nguyên ngữ .stt (trung gian) và .srt (bản cuối cùng).
-STT_TODO = "Chưa có"
-STT_HAVE = "Đã có"
-STT_GONE = "Đã xoá"
-STT_NONE = "—"      # chưa từng có, hoặc phụ đề do nơi khác làm
-SRT_TODO = "Chưa có"
-SRT_HAVE = "Đã có"
+TODO = "Chưa có"
+HAVE = "Đã có"
+GONE = "Đã xoá"
+NONE = "—"      # chưa từng có, hoặc phụ đề do nơi khác làm
 
-# Chiều cao tối thiểu dành cho vùng bảng + nhật ký, tính bằng pixel.
-LIST_MIN_HEIGHT = 200
+# Hai cột trạng thái của từng chế độ: (khoá ô, tiêu đề cột).
+COLUMNS = {
+    "srt": (("stt", "Nguyên ngữ .stt"), ("srt", "Phụ đề .srt")),
+    "docx": (("txt", "Bản thô .txt"), ("docx", "Tài liệu .docx")),
+}
+
+PAGES = {
+    "srt": ("Phụ đề",
+            "Nhận dạng lời thoại thành file .srt nằm cạnh từng video, "
+            "có thể dịch sang tiếng Việt."),
+    "docx": ("Văn bản",
+             "Chép lời video ra .txt, để AI sửa chính tả và chia đoạn, rồi xuất "
+             ".docx có trang tóm tắt ý chính ở cuối."),
+    "asr": ("Nhận dạng giọng nói",
+            "Model Whisper và phần cứng. Dùng chung cho cả hai chế độ."),
+    "gemini": ("Gemini AI",
+               "API key và lời dặn cho AI. Dùng để dịch phụ đề và biên tập văn bản."),
+}
+
+START_LABEL = {"srt": "Tạo phụ đề", "docx": "Tạo tài liệu"}
 
 
 def mask_key(key: str) -> str:
@@ -65,62 +90,175 @@ def _shorten(text: str, limit: int) -> str:
     return text[: keep // 2] + "…" + text[-(keep - keep // 2):]
 
 
-class Section(ttk.Frame):
-    """Khung gập được. Lúc gập, tiêu đề vẫn cho biết thiết lập bên trong."""
+def steps_for(mode: str, translate: bool, summary: bool) -> list[tuple[str, str, bool]]:
+    """Các bước quy trình của một chế độ: (khoá, nhãn, có chạy không)."""
+    if mode == "docx":
+        return [
+            ("scan", "Quét thư mục", True),
+            ("transcribe", "Nhận dạng lời nói", True),
+            ("txt", "Tách bản thô .txt", True),
+            ("edit", "AI sửa chính tả, chia đoạn", True),
+            ("summary", "Tóm tắt ý chính", summary),
+            ("docx", "Xuất file .docx", True),
+        ]
+    return [
+        ("scan", "Quét thư mục", True),
+        ("transcribe", "Nhận dạng lời nói", True),
+        ("translate", "Dịch sang tiếng Việt", translate),
+        ("srt", "Ghi phụ đề .srt", True),
+    ]
 
-    def __init__(self, master, title: str, on_toggle=None) -> None:
-        super().__init__(master)
-        self.columnconfigure(0, weight=1)
-        self.title = title
-        self._expanded = True
-        self._on_toggle = on_toggle
 
-        header = ttk.Frame(self, padding=(2, 5))
-        header.grid(row=0, column=0, sticky="ew")
-        header.columnconfigure(2, weight=1)
+# ===== thanh bên ===========================================================
 
-        self.arrow = ttk.Label(header, text="▾", foreground=theme.MUTED, width=2)
-        self.arrow.grid(row=0, column=0)
-        self.label = ttk.Label(header, text=title, font=(theme.UI, theme.SIZE_TITLE, "bold"))
-        self.label.grid(row=0, column=1, sticky="w")
-        self.summary = ttk.Label(header, text="", style="Summary.TLabel")
-        self.summary.grid(row=0, column=2, sticky="w", padx=(14, 0))
+class NavItem(tk.Frame):
+    """Một dòng điều hướng trên thanh bên: vạch chọn, tên, dòng mô tả nhỏ."""
 
-        for widget in (header, self.arrow, self.label, self.summary):
-            widget.bind("<Button-1>", lambda _e: self.toggle())
-            widget.configure(cursor="hand2")
+    def __init__(self, master, text: str, detail: str, fonts: dict, command) -> None:
+        super().__init__(master, background=theme.SIDEBAR, cursor="hand2",
+                         takefocus=1, highlightthickness=1,
+                         highlightbackground=theme.SIDEBAR,
+                         highlightcolor=theme.SIDEBAR_GLOW)
+        self.command = command
+        self.active = False
+        self.columnconfigure(1, weight=1)
 
-        ttk.Separator(self, orient="horizontal").grid(row=1, column=0, sticky="ew")
+        self.bar = tk.Frame(self, width=3, background=theme.SIDEBAR)
+        self.bar.grid(row=0, column=0, rowspan=2, sticky="ns")
+        self.title = tk.Label(self, text=text, anchor="w", background=theme.SIDEBAR,
+                              foreground=theme.SIDEBAR_TEXT,
+                              font=(fonts["ui"], theme.SIZE_BODY + 1))
+        self.title.grid(row=0, column=1, sticky="ew", padx=(13, 10), pady=(6, 0))
+        self.detail = tk.Label(self, text=detail, anchor="w", background=theme.SIDEBAR,
+                               foreground=theme.SIDEBAR_MUTED,
+                               font=(fonts["ui"], theme.SIZE_HINT))
+        self.detail.grid(row=1, column=1, sticky="ew", padx=(13, 10), pady=(0, 6))
 
-        self.body = ttk.Frame(self, padding=(24, 10, 4, 12))
-        self.body.grid(row=2, column=0, sticky="ew")
+        for widget in (self, self.title, self.detail):
+            widget.bind("<Button-1>", lambda _e: self.command())
+            widget.bind("<Enter>", lambda _e: self._paint(hover=True))
+            widget.bind("<Leave>", lambda _e: self._paint())
+        self.bind("<Return>", lambda _e: self.command())
+        self.bind("<space>", lambda _e: self.command())
 
-    @property
-    def expanded(self) -> bool:
-        return self._expanded
+    def set_active(self, value: bool) -> None:
+        self.active = value
+        self._paint()
 
-    def set_summary(self, text: str) -> None:
-        # Lúc mở thì phần thân đã nói hết rồi, nhắc lại chỉ thêm rối.
-        self.summary.configure(text="" if self._expanded else text)
-
-    def toggle(self) -> None:
-        self.set_expanded(not self._expanded)
-
-    def set_expanded(self, value: bool, notify: bool = True) -> None:
-        """``notify=False`` dùng khi app tự gập cho vừa màn hình - không ghi đè
-        lựa chọn người dùng đã lưu."""
-        if value == self._expanded:
-            return
-        self._expanded = value
-        self.arrow.configure(text="▾" if value else "▸")
-        if value:
-            self.body.grid()
-            self.summary.configure(text="")
+    def _paint(self, hover: bool = False) -> None:
+        if self.active:
+            fill = theme.SIDEBAR_ACTIVE
+        elif hover:
+            fill = theme.SIDEBAR_HOVER
         else:
-            self.body.grid_remove()
-        if notify and self._on_toggle is not None:
-            self._on_toggle()
+            fill = theme.SIDEBAR
+        for widget in (self, self.title, self.detail):
+            widget.configure(background=fill)
+        self.configure(highlightbackground=fill)
+        self.bar.configure(background=theme.SIDEBAR_GLOW if self.active else fill)
 
+
+class Sidebar(tk.Frame):
+    """Điều hướng và quy trình. Quy trình là chỗ duy nhất được phép nổi bật."""
+
+    def __init__(self, master, fonts: dict, on_nav) -> None:
+        super().__init__(master, background=theme.SIDEBAR, width=SIDEBAR_WIDTH)
+        self.grid_propagate(False)
+        self.pack_propagate(False)
+        self.columnconfigure(0, weight=1)
+        self.fonts = fonts
+        self.items: dict[str, NavItem] = {}
+
+        brand = tk.Frame(self, background=theme.SIDEBAR)
+        brand.grid(row=0, column=0, sticky="ew", padx=18, pady=(18, 8))
+        tk.Label(brand, text="VideoOCR", background=theme.SIDEBAR,
+                 foreground=theme.SIDEBAR_TEXT, anchor="w",
+                 font=(fonts["display"], 17)).pack(anchor="w")
+        tk.Label(brand, text="Lời nói trong video thành chữ", background=theme.SIDEBAR,
+                 foreground=theme.SIDEBAR_MUTED, anchor="w",
+                 font=(fonts["ui"], theme.SIZE_HINT)).pack(anchor="w", pady=(2, 0))
+
+        row = self._group(1, "Chế độ")
+        for key, title, detail in (("srt", "Phụ đề", "video thành .srt"),
+                                   ("docx", "Văn bản", "video thành .docx")):
+            item = NavItem(self, title, detail, fonts, lambda k=key: on_nav(k))
+            item.grid(row=row, column=0, sticky="ew")
+            self.items[key] = item
+            row += 1
+
+        self._group(row, "Quy trình")
+        self.steps_box = tk.Frame(self, background=theme.SIDEBAR)
+        self.steps_box.grid(row=row + 1, column=0, sticky="ew", padx=(18, 12))
+        self.step_rows: list[tuple[str, tk.Label, tk.Label, bool]] = []
+
+        self.rowconfigure(row + 2, weight=1)
+        row = self._group(row + 3, "Cài đặt")
+        for key, title, detail in (("asr", "Nhận dạng giọng nói", "model, card đồ hoạ"),
+                                   ("gemini", "Gemini AI", "API key, lời dặn cho AI")):
+            item = NavItem(self, title, detail, fonts, lambda k=key: on_nav(k))
+            item.grid(row=row, column=0, sticky="ew")
+            self.items[key] = item
+            row += 1
+        tk.Frame(self, height=14, background=theme.SIDEBAR).grid(row=row, column=0)
+
+    def _group(self, row: int, title: str) -> int:
+        tk.Label(self, text=title, background=theme.SIDEBAR, anchor="w",
+                 foreground=theme.SIDEBAR_MUTED,
+                 font=(self.fonts["ui"], theme.SIZE_HINT, "bold")).grid(
+            row=row, column=0, sticky="ew", padx=18, pady=(12, 4))
+        return row + 1
+
+    def set_page(self, page: str, mode: str) -> None:
+        """Sáng mục đang mở. Ở trang cài đặt, chế độ đang dùng vẫn giữ vạch chọn
+        mờ để người dùng biết nút Bắt đầu sẽ chạy chế độ nào."""
+        for key, item in self.items.items():
+            item.set_active(key == page)
+        if page not in ("srt", "docx"):
+            self.items[mode].bar.configure(background=theme.SIDEBAR_MUTED)
+
+    def set_steps(self, steps: list[tuple[str, str, bool]]) -> None:
+        for child in self.steps_box.winfo_children():
+            child.destroy()
+        self.step_rows = []
+        for number, (key, label, enabled) in enumerate(steps, start=1):
+            mark = tk.Label(self.steps_box, text=str(number), width=2, anchor="w",
+                            background=theme.SIDEBAR,
+                            font=(self.fonts["display"], theme.SIZE_BODY))
+            mark.grid(row=number, column=0, sticky="w", pady=2)
+            text = label if enabled else f"{label} (tắt)"
+            name = tk.Label(self.steps_box, text=text, anchor="w",
+                            background=theme.SIDEBAR,
+                            font=(self.fonts["ui"], theme.SIZE_BODY))
+            name.grid(row=number, column=1, sticky="w", padx=(6, 0), pady=2)
+            self.step_rows.append((key, mark, name, enabled))
+        self.show_progress(None, "idle")
+
+    def show_progress(self, current: str | None, state: str) -> None:
+        """``state``: idle (chưa chạy), run (đang ở bước ``current``), done."""
+        keys = [key for key, *_ in self.step_rows]
+        position = keys.index(current) if current in keys else -1
+        for index, (key, mark, name, enabled) in enumerate(self.step_rows):
+            number = str(index + 1)
+            if not enabled:
+                mark.configure(text=number, foreground=theme.SIDEBAR_FAINT)
+                name.configure(foreground=theme.SIDEBAR_FAINT,
+                               font=(self.fonts["ui"], theme.SIZE_BODY))
+                continue
+            if state == "done" or (state == "run" and index < position):
+                mark.configure(text="✓", foreground=theme.SIDEBAR_GLOW)
+                name.configure(foreground=theme.SIDEBAR_MUTED,
+                               font=(self.fonts["ui"], theme.SIZE_BODY))
+            elif state == "run" and index == position:
+                mark.configure(text=number, foreground=theme.SIDEBAR_GLOW)
+                name.configure(foreground="#FFFFFF",
+                               font=(self.fonts["ui"], theme.SIZE_BODY, "bold"))
+            else:
+                mark.configure(text=number, foreground=theme.SIDEBAR_MUTED)
+                name.configure(foreground=theme.SIDEBAR_TEXT,
+                               font=(self.fonts["ui"], theme.SIZE_BODY))
+
+
+# ===== vòng tiến độ =========================================================
 
 class Ring(tk.Canvas):
     """Vòng tiến độ: con số chủ đạo ở giữa, một dòng chú thích bên dưới."""
@@ -131,10 +269,9 @@ class Ring(tk.Canvas):
         self.size, self.thickness = size, thickness
         centre = size // 2
         self._image = self.create_image(centre, centre)
-        # Cỡ âm là tính bằng pixel: dataviz yêu cầu con số chủ đạo >= 48px.
         self._hero = self.create_text(centre, centre - 8, text="", fill=theme.INK,
-                                      font=(fonts["semibold"], -theme.HERO_PX))
-        self._caption = self.create_text(centre, centre + 30, text="",
+                                      font=(fonts["display"], -theme.HERO_PX))
+        self._caption = self.create_text(centre, centre + 28, text="",
                                          fill=theme.FAINT,
                                          font=(fonts["ui"], theme.SIZE_HINT))
         self.show(0.0, "", "")
@@ -147,15 +284,18 @@ class Ring(tk.Canvas):
         self.itemconfigure(self._caption, text=caption)
 
 
+# ===== cửa sổ chính =========================================================
+
 class App(ttk.Frame):
     def __init__(self, master: tk.Tk) -> None:
-        # Áp theme trước khi dựng bất kỳ widget nào. ttk gán kiểu cho widget lúc
-        # nó được tạo, nên widget sinh ra trước khi đổi theme sẽ giữ kiểu cũ và
-        # vẽ ra một khoảng trống.
+        # Áp theme trước khi dựng bất kỳ widget nào: ttk gán kiểu lúc tạo widget.
         self.fonts = theme.apply(master)
-        super().__init__(master, padding=(14, 12))
+        super().__init__(master)
         self.master = master
         self.settings = Settings.load()
+        self.mode = self.settings.mode if self.settings.mode in COLUMNS else "srt"
+        self.page = self.mode
+        self.run_mode = self.mode
 
         self.events: queue.Queue[pipeline.Event] = queue.Queue()
         self.scan_results: queue.Queue[tuple[int, list[Entry] | Exception]] = queue.Queue()
@@ -163,38 +303,30 @@ class App(ttk.Frame):
         self.cancel = threading.Event()
         self.worker: threading.Thread | None = None
         # Mỗi lần quét mang một số thứ tự; kết quả của lần quét cũ bị bỏ qua.
-        # Nếu không, đổi thư mục lúc lần quét trước chưa xong sẽ hiện nhầm danh sách.
         self.scan_generation = 0
 
         # Trạng thái bảng. Khoá là đường dẫn tuyệt đối dạng chuỗi.
         self.entries: list[Entry] = []
         self.by_path: dict[str, Entry] = {}
         self.order: list[str] = []      # thứ tự hiển thị, cũng là thứ tự nối video
-        self.stt_state: dict[str, tuple[str, str]] = {}
-        self.srt_state: dict[str, tuple[str, str]] = {}
-        self.has_srt: dict[str, bool] = {}
+        self.cells: dict[str, dict[str, tuple[str, str]]] = {}
+        self.finished: dict[str, dict[str, bool]] = {"srt": {}, "docx": {}}
         self._dragging: str | None = None
 
         self.run_started: float | None = None
         self.started_at = datetime.now()
         self.timer_job: str | None = None
+        self.meter_mode = "folder"
+        self.step_current: str | None = None
 
-        # Nguồn sự thật của danh sách key; ô nhập có thể đang hiện dạng che.
         self._keys: list[str] = []
         self.keys_hidden = True
 
         self._build()
         self._apply_settings()
         self.pack(fill="both", expand=True)
+        self._show_page(self.page)
         self.after(POLL_INTERVAL_MS, self._drain)
-
-        # Chỉ bắt đầu canh chỗ sau khi cửa sổ đã hiện hẳn. Lúc vừa dựng, Tk báo
-        # kích thước tạm rất nhỏ trước khi áp geometry thật, nên nếu đo ngay thì
-        # khung nào cũng bị gập oan dù màn hình dư chỗ.
-        self._fit_job: str | None = None
-        self._fit_armed = False
-        self.after(900, self._arm_fit)
-        self.master.bind("<Configure>", self._on_window_resize)
 
         if self.var_dir.get():
             self._start_scan()
@@ -202,251 +334,173 @@ class App(ttk.Frame):
     # ----- dựng giao diện -------------------------------------------------
 
     def _build(self) -> None:
-        self.columnconfigure(0, weight=1)
-        # minsize để bảng danh sách không bao giờ bị các khung trên ép về 0.
-        self.rowconfigure(4, weight=1, minsize=LIST_MIN_HEIGHT)
+        self.columnconfigure(1, weight=1)
+        self.rowconfigure(0, weight=1)
 
-        self._build_header()
-        self._build_folder()
-        self._build_options()
-        self._build_translate()
-        self._build_middle()
+        self.sidebar = Sidebar(self, self.fonts, self._navigate)
+        self.sidebar.grid(row=0, column=0, sticky="ns")
 
-    def _build_header(self) -> None:
-        """Tiêu đề lớn kiểu iOS, dòng phụ nói đang làm việc với thư mục nào."""
-        frame = ttk.Frame(self)
-        frame.grid(row=0, column=0, sticky="ew", pady=(0, 12))
-        ttk.Label(frame, text="VideoOCR", style="LargeTitle.TLabel").grid(
+        main = ttk.Frame(self, padding=(22, 18, 12, 16))
+        main.grid(row=0, column=1, sticky="nsew")
+        main.columnconfigure(0, weight=1)
+        main.rowconfigure(2, weight=1)
+        self.main = main
+
+        head = ttk.Frame(main)
+        head.grid(row=0, column=0, sticky="ew")
+        head.columnconfigure(0, weight=1)
+        self.var_title = tk.StringVar()
+        ttk.Label(head, textvariable=self.var_title, style="PageTitle.TLabel").grid(
             row=0, column=0, sticky="w")
-        self.var_subtitle = tk.StringVar(
-            value="Nhận dạng lời thoại trong video, dịch sang tiếng Việt")
-        ttk.Label(frame, textvariable=self.var_subtitle, style="Subtitle.TLabel").grid(
-            row=1, column=0, sticky="w", pady=(1, 0))
+        self.var_lead = tk.StringVar()
+        lead = ttk.Label(head, textvariable=self.var_lead, style="PageLead.TLabel",
+                         justify="left")
+        lead.grid(row=1, column=0, sticky="ew", pady=(2, 0))
+        self._wrap(lead)
 
-    def _build_folder(self) -> None:
-        frame = ttk.Frame(self)
-        frame.grid(row=1, column=0, sticky="ew")
+        self._build_folder(main)
+
+        self.split = ttk.PanedWindow(main, orient="vertical")
+        self.split.grid(row=2, column=0, sticky="nsew", pady=(14, 0))
+        self.page_host = ttk.Frame(self.split)
+        self.page_host.columnconfigure(0, weight=1)
+        self.page_host.rowconfigure(0, weight=1)
+        self._build_log(self.split)
+        self.split.add(self.page_host, weight=5)
+        self.split.add(self.log_frame, weight=1)
+
+        self.mode_view = ttk.Frame(self.page_host)
+        self.mode_view.columnconfigure(0, weight=1)
+        self.mode_view.rowconfigure(1, weight=1)
+        self._build_mode_options(self.mode_view)
+        self._build_list(self.mode_view)
+
+        self.asr_page = self._build_asr_page(self.page_host)
+        self.gemini_page = self._build_gemini_page(self.page_host)
+
+        right = ttk.Frame(self, padding=(4, 18, 18, 16), width=PROGRESS_WIDTH)
+        right.grid(row=0, column=2, sticky="ns")
+        # Giữ bề rộng cố định, kẻo tên file dài đẩy cả cột giữa co giật theo.
+        right.grid_propagate(False)
+        right.rowconfigure(0, weight=1)
+        right.columnconfigure(0, weight=1, minsize=PROGRESS_WIDTH - 22)
+        self._build_progress_card(right)
+
+    def _build_folder(self, parent) -> None:
+        frame = ttk.Frame(parent)
+        frame.grid(row=1, column=0, sticky="ew", pady=(14, 0))
         frame.columnconfigure(1, weight=1)
+        self.folder_bar = frame
 
         ttk.Label(frame, text="Thư mục", style="Muted.TLabel").grid(
             row=0, column=0, sticky="w", padx=(0, 10))
-
         self.var_dir = tk.StringVar()
-        ttk.Entry(frame, textvariable=self.var_dir,
-                  font=(self.fonts["mono"], theme.SIZE_BODY), style="Rounded.TEntry").grid(
-            row=0, column=1, sticky="ew")
-        ttk.Button(frame, text="Chọn", command=self._pick_dir, style="Rounded.TButton").grid(
-            row=0, column=2, padx=(8, 0))
-        ttk.Button(frame, text="Quét lại", command=self._start_scan, style="Rounded.TButton").grid(
-            row=0, column=3, padx=(6, 0))
+        ttk.Entry(frame, textvariable=self.var_dir, style="Rounded.TEntry",
+                  font=(self.fonts["ui"], theme.SIZE_BODY)).grid(row=0, column=1, sticky="ew")
+        ttk.Button(frame, text="Chọn…", command=self._pick_dir,
+                   style="Rounded.TButton").grid(row=0, column=2, padx=(8, 0))
+        ttk.Button(frame, text="Quét lại", command=self._start_scan,
+                   style="Rounded.TButton").grid(row=0, column=3, padx=(6, 0))
 
         row = ttk.Frame(frame)
-        row.grid(row=1, column=1, columnspan=3, sticky="ew", pady=(8, 0))
-        row.columnconfigure(2, weight=1)
-
+        row.grid(row=1, column=1, columnspan=3, sticky="w", pady=(6, 0))
         self.var_recursive = tk.BooleanVar(value=True)
         ttk.Checkbutton(row, text="Cả thư mục con", variable=self.var_recursive,
-                        command=self._start_scan, style="Rounded.TCheckbutton").grid(row=0, column=0, sticky="w")
+                        command=self._start_scan, style="Rounded.TCheckbutton").grid(
+            row=0, column=0, sticky="w")
         self.var_overwrite = tk.BooleanVar(value=False)
-        ttk.Checkbutton(row, text="Làm lại file đã có phụ đề",
+        ttk.Checkbutton(row, text="Làm lại cả video đã xong",
                         variable=self.var_overwrite, style="Rounded.TCheckbutton").grid(
             row=0, column=1, sticky="w", padx=(18, 0))
 
-        self.btn_merge = ttk.Button(row, text="Gộp video…", command=self._merge_videos, style="Rounded.TButton")
-        self.btn_merge.grid(row=0, column=3, sticky="e")
+    def _card(self, parent, padding=(16, 12, 16, 14)) -> ttk.Frame:
+        return ttk.Frame(parent, style="Card.TFrame", padding=padding)
 
-    def _build_options(self) -> None:
-        self.panel_options = Section(self, "Nhận dạng", on_toggle=self._on_section_toggle)
-        self.panel_options.grid(row=2, column=0, sticky="ew", pady=(14, 0))
-        frame = self.panel_options.body
-        for col in (1, 3):
-            frame.columnconfigure(col, weight=1)
+    def _build_mode_options(self, parent) -> None:
+        """Thẻ tuỳ chọn ngắn phía trên bảng, mỗi chế độ một bộ."""
+        host = ttk.Frame(parent)
+        host.grid(row=0, column=0, sticky="ew", pady=(0, 12))
+        host.columnconfigure(0, weight=1)
 
+        languages = [label for label, _ in LANGUAGES]
+
+        # --- Phụ đề ---
+        card = self._card(host)
+        card.columnconfigure(2, weight=1)
+        self.opts_srt = card
+        ttk.Label(card, text="Ngôn ngữ nói", style="CardMuted.TLabel").grid(
+            row=0, column=0, sticky="w", padx=(0, 10))
         self.var_language = tk.StringVar()
-        self._combo(frame, 0, 0, "Ngôn ngữ", self.var_language,
-                    [label for label, _ in LANGUAGES], self._on_language_change)
-        self.var_model = tk.StringVar()
-        self._combo(frame, 0, 2, "Model", self.var_model, MODELS, self._on_model_change)
-
-        self.var_variant = tk.StringVar()
-        self._combo(frame, 1, 0, "Chữ Trung", self.var_variant,
-                    [label for label, _ in CHINESE_VARIANTS])
-        self.var_compute = tk.StringVar()
-        self._combo(frame, 1, 2, "Compute type", self.var_compute, COMPUTE_TYPES)
-
-        self.lbl_advice = ttk.Label(frame, text="", style="Hint.TLabel", justify="left")
-        self.lbl_advice.grid(row=2, column=0, columnspan=4, sticky="ew", pady=(4, 10))
-        self._wrap(self.lbl_advice)
-
-        tools = ttk.Frame(frame)
-        tools.grid(row=3, column=0, columnspan=4, sticky="ew")
-        ttk.Label(tools, text="Batch size", style="Muted.TLabel").grid(row=0, column=0)
-        self.var_batch = tk.IntVar(value=8)
-        ttk.Spinbox(tools, from_=1, to=32, textvariable=self.var_batch, width=5).grid(
-            row=0, column=1, padx=(8, 22))
-        self.var_vad = tk.BooleanVar(value=True)
-        ttk.Checkbutton(tools, text="Lọc khoảng lặng", variable=self.var_vad, style="Rounded.TCheckbutton").grid(
-            row=0, column=2, padx=(0, 18))
-        self.var_filter = tk.BooleanVar(value=True)
-        ttk.Checkbutton(tools, text="Lọc câu rác", variable=self.var_filter, style="Rounded.TCheckbutton").grid(
-            row=0, column=3)
-
-        ttk.Label(frame, text="Thư mục model", style="Muted.TLabel").grid(
-            row=4, column=0, sticky="w", pady=(12, 0))
-        row = ttk.Frame(frame)
-        row.grid(row=4, column=1, columnspan=3, sticky="ew", pady=(12, 0))
-        row.columnconfigure(0, weight=1)
-        self.var_model_dir = tk.StringVar()
-        ttk.Entry(row, textvariable=self.var_model_dir,
-                  font=(self.fonts["mono"], theme.SIZE_HINT), style="Rounded.TEntry").grid(
-            row=0, column=0, sticky="ew")
-        ttk.Button(row, text="Chọn", command=self._pick_model_dir, style="Rounded.TButton").grid(
-            row=0, column=1, padx=(8, 0))
-        ttk.Button(row, text="Mặc định", command=self._reset_model_dir, style="Rounded.TButton").grid(
-            row=0, column=2, padx=(6, 0))
-
-        hint = ttk.Label(frame, style="Hint.TLabel", justify="left", text=(
-            "Để trống là dùng models\\ cạnh app. Trỏ vào cache HuggingFace nếu "
-            "muốn dùng lại model đã tải cho phần mềm khác."))
-        hint.grid(row=5, column=0, columnspan=4, sticky="ew", pady=(5, 0))
-        self._wrap(hint)
-
-    def _build_translate(self) -> None:
-        self.panel_translate = Section(self, "Dịch tiếng Việt",
-                                       on_toggle=self._on_section_toggle)
-        self.panel_translate.grid(row=3, column=0, sticky="ew", pady=(10, 0))
-        frame = self.panel_translate.body
-        frame.columnconfigure(1, weight=1)
-
-        top = ttk.Frame(frame)
-        top.grid(row=0, column=0, columnspan=3, sticky="ew")
-        top.columnconfigure(1, weight=1)
+        combo = ttk.Combobox(card, textvariable=self.var_language, values=languages,
+                             state="readonly", width=30, style="Card.TCombobox")
+        combo.grid(row=0, column=1, sticky="w")
+        combo.bind("<<ComboboxSelected>>", lambda _e: self._on_language_change("srt"))
+        checks = ttk.Frame(card, style="OnCard.TFrame")
+        checks.grid(row=1, column=0, columnspan=4, sticky="w", pady=(8, 0))
         self.var_translate = tk.BooleanVar(value=False)
-        ttk.Checkbutton(top, text="Dịch sau khi nhận dạng xong",
-                        variable=self.var_translate, style="Rounded.TCheckbutton").grid(row=0, column=0, sticky="w")
+        ttk.Checkbutton(checks, text="Dịch sang tiếng Việt", variable=self.var_translate,
+                        style="OnCard.TCheckbutton").grid(row=0, column=0, sticky="w")
         self.var_keep_stt = tk.BooleanVar(value=False)
-        ttk.Checkbutton(top, text="Giữ lại bản nguyên ngữ .stt",
-                        variable=self.var_keep_stt, style="Rounded.TCheckbutton").grid(row=0, column=2, sticky="e")
+        ttk.Checkbutton(checks, text="Giữ bản nguyên ngữ .stt", variable=self.var_keep_stt,
+                        style="OnCard.TCheckbutton").grid(row=0, column=1, sticky="w",
+                                                          padx=(14, 0))
+        self.btn_translate = ttk.Button(card, text="Dịch các .stt đã có",
+                                        command=self._translate_existing,
+                                        style="CardRounded.TButton")
+        self.btn_translate.grid(row=0, column=3, sticky="e", padx=(12, 0))
+        self.lbl_advice_srt = ttk.Label(card, style="CardHint.TLabel", justify="left")
+        self.lbl_advice_srt.grid(row=2, column=0, columnspan=4, sticky="ew", pady=(4, 0))
+        self._wrap(self.lbl_advice_srt)
 
-        ttk.Label(frame, text="API key", style="Muted.TLabel").grid(
-            row=1, column=0, sticky="nw", pady=(12, 0))
-        keys = ttk.Frame(frame)
-        keys.grid(row=1, column=1, columnspan=2, sticky="ew", pady=(12, 0))
-        keys.columnconfigure(0, weight=1)
-        self.keys_box = self._text(keys, height=3, mono=True)
-        self.keys_box.grid(row=0, column=0, sticky="ew")
-        self._scrollbar(keys, self.keys_box).grid(row=0, column=1, sticky="ns")
-        self.btn_eye = ttk.Button(keys, text="Hiện key", width=10,
-                                  command=self._toggle_key_visibility, style="Rounded.TButton")
-        self.btn_eye.grid(row=0, column=2, sticky="n", padx=(8, 0))
-
-        hint = ttk.Label(frame, style="Hint.TLabel", justify="left", text=(
-            "Mỗi dòng một key. Hết hạn mức thì tự chuyển key kế tiếp. Google tính "
-            "hạn mức theo project, nên nhiều key cùng project vẫn chung quota."))
-        hint.grid(row=2, column=1, columnspan=2, sticky="ew", pady=(5, 0))
-        self._wrap(hint)
-
-        ttk.Label(frame, text="Xưng hô", style="Muted.TLabel").grid(
-            row=3, column=0, sticky="nw", pady=(12, 0))
-        prompt = ttk.Frame(frame)
-        prompt.grid(row=3, column=1, columnspan=2, sticky="ew", pady=(12, 0))
-        prompt.columnconfigure(0, weight=1)
-        self.prompt_box = self._text(prompt, height=3)
-        self.prompt_box.grid(row=0, column=0, sticky="ew")
-        self._scrollbar(prompt, self.prompt_box).grid(row=0, column=1, sticky="ns")
-
-        self.var_preset = tk.StringVar(value=PROMPT_PRESETS[0][0])
-        preset = ttk.Combobox(prompt, textvariable=self.var_preset, width=22,
-                              state="readonly",
-                              values=[label for label, _ in PROMPT_PRESETS], style="Rounded.TCombobox")
-        preset.grid(row=0, column=2, sticky="n", padx=(8, 0))
-        preset.bind("<<ComboboxSelected>>", self._apply_preset)
-
-        hint2 = ttk.Label(frame, style="Hint.TLabel", justify="left", text=(
-            "Tiếng Trung không phân biệt vai vế, máy dịch phải tự đoán xưng hô. "
-            "Dặn trước một câu là khác hẳn. Chọn mẫu bên phải rồi sửa lại."))
-        hint2.grid(row=4, column=1, columnspan=2, sticky="ew", pady=(5, 0))
-        self._wrap(hint2)
-
-        bottom = ttk.Frame(frame)
-        bottom.grid(row=5, column=0, columnspan=3, sticky="ew", pady=(14, 0))
-        bottom.columnconfigure(2, weight=1)
-        ttk.Label(bottom, text="Model Gemini", style="Muted.TLabel").grid(row=0, column=0)
-        self.var_gemini_model = tk.StringVar(value=DEFAULT_GEMINI_MODEL)
-        self.combo_gemini = ttk.Combobox(bottom, textvariable=self.var_gemini_model,
-                                         values=SUGGESTED_MODELS, width=26, style="Rounded.TCombobox")
-        self.combo_gemini.grid(row=0, column=1, padx=(8, 8))
-        self.btn_models = ttk.Button(bottom, text="Lấy danh sách",
-                                     command=self._refresh_models, style="Rounded.TButton")
-        self.btn_models.grid(row=0, column=2, sticky="w")
-        self.btn_check_keys = ttk.Button(bottom, text="Kiểm tra key",
-                                         command=self._check_keys, style="Rounded.TButton")
-        self.btn_check_keys.grid(row=0, column=3, padx=(0, 6))
-        self.btn_translate = ttk.Button(bottom, text="Dịch bản .stt đã có",
-                                        command=self._translate_existing, style="Rounded.TButton")
-        self.btn_translate.grid(row=0, column=4)
-
-        size = ttk.Frame(frame)
-        size.grid(row=6, column=0, columnspan=3, sticky="ew", pady=(12, 0))
-        ttk.Label(size, text="Mỗi lần gửi", style="Muted.TLabel").grid(row=0, column=0)
-        self.var_translate_batch = tk.IntVar(value=200)
-        ttk.Spinbox(size, from_=20, to=500, increment=20, width=6,
-                    textvariable=self.var_translate_batch).grid(row=0, column=1, padx=(8, 6))
-        ttk.Label(size, text="dòng", style="Muted.TLabel").grid(row=0, column=2)
-        batch_hint = ttk.Label(size, style="Hint.TLabel", justify="left", text=(
-            "Lô to thì ít lần gọi, đỡ vướng hạn mức mỗi phút. Lô nào bị Gemini "
-            "trả lời cụt sẽ tự chia đôi gửi lại. Mỗi lô gửi kèm vài câu vừa dịch "
-            "ở lô trước để giữ nhất quán xưng hô."))
-        batch_hint.grid(row=0, column=3, sticky="ew", padx=(16, 0))
-        size.columnconfigure(3, weight=1)
-        self._wrap(batch_hint)
-
-    def _build_middle(self) -> None:
-        body = ttk.Frame(self)
-        body.grid(row=4, column=0, sticky="nsew", pady=(14, 0))
-        body.columnconfigure(0, weight=1)
-        body.rowconfigure(0, weight=1)
-
-        self.split = ttk.PanedWindow(body, orient="vertical")
-        self.split.grid(row=0, column=0, sticky="nsew")
-        self._build_list(self.split)
-        self._build_log(self.split)
-        self.split.add(self.list_frame, weight=5)
-        self.split.add(self.log_frame, weight=1)
-
-        self._build_progress_card(body)
+        # --- Văn bản ---
+        card = self._card(host)
+        card.columnconfigure(2, weight=1)
+        self.opts_docx = card
+        ttk.Label(card, text="Ngôn ngữ nói", style="CardMuted.TLabel").grid(
+            row=0, column=0, sticky="w", padx=(0, 10))
+        self.var_doc_language = tk.StringVar()
+        combo = ttk.Combobox(card, textvariable=self.var_doc_language, values=languages,
+                             state="readonly", width=30, style="Card.TCombobox")
+        combo.grid(row=0, column=1, sticky="w")
+        combo.bind("<<ComboboxSelected>>", lambda _e: self._on_language_change("docx"))
+        self.var_doc_summary = tk.BooleanVar(value=True)
+        ttk.Checkbutton(card, text="Thêm trang tóm tắt ý chính", variable=self.var_doc_summary,
+                        style="OnCard.TCheckbutton").grid(row=1, column=0, columnspan=4,
+                                                          sticky="w", pady=(8, 0))
+        self.btn_reedit = ttk.Button(card, text="Biên tập lại từ .txt",
+                                     command=self._reedit_documents,
+                                     style="CardRounded.TButton")
+        self.btn_reedit.grid(row=0, column=3, sticky="e", padx=(12, 0))
+        self.lbl_advice_docx = ttk.Label(card, style="CardHint.TLabel", justify="left")
+        self.lbl_advice_docx.grid(row=2, column=0, columnspan=4, sticky="ew", pady=(4, 0))
+        self._wrap(self.lbl_advice_docx)
 
     def _build_list(self, parent) -> None:
-        # Thẻ trắng bo góc bọc cả phần danh sách, kiểu nhóm nội dung của iOS.
-        frame = ttk.Frame(parent, style="Card.TFrame", padding=(14, 10, 12, 12))
+        frame = self._card(parent, padding=(14, 10, 12, 12))
+        frame.grid(row=1, column=0, sticky="nsew")
         frame.columnconfigure(0, weight=1)
         frame.rowconfigure(1, weight=1)
-        self.list_frame = frame
 
         head = ttk.Frame(frame, style="OnCard.TFrame")
         head.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 8))
-        head.columnconfigure(1, weight=1)
-
+        head.columnconfigure(0, weight=1)
         self.var_summary = tk.StringVar(value="Chưa chọn thư mục")
         ttk.Label(head, textvariable=self.var_summary, style="CardTitle.TLabel").grid(
             row=0, column=0, sticky="w")
-
         self.var_only_todo = tk.BooleanVar(value=False)
-        ttk.Checkbutton(head, text="Chỉ hiện file chưa xong",
-                        style="OnCard.TCheckbutton",
+        ttk.Checkbutton(head, text="Chỉ hiện video chưa xong", style="OnCard.TCheckbutton",
                         variable=self.var_only_todo,
-                        command=self._render_tree).grid(row=0, column=2, sticky="e")
+                        command=self._render_tree).grid(row=0, column=1, sticky="e")
 
         box = ttk.Frame(frame, style="OnCard.TFrame")
         box.grid(row=1, column=0, columnspan=2, sticky="nsew")
         box.columnconfigure(0, weight=1)
         box.rowconfigure(0, weight=1)
 
-        columns = ("no", "name", "size", "stt", "srt")
-        self.tree = ttk.Treeview(box, columns=columns, show="tree headings",
-                                 height=6, style="Cue.Treeview", selectmode="browse")
-        # Cột đầu chỉ chứa chấm trạng thái. Màu nằm ở chấm, chữ luôn giữ màu
-        # mực - chữ tô màu vừa khó đọc vừa bắt người đọc nhớ bảng mã màu.
+        self.tree = ttk.Treeview(box, columns=("no", "name", "size", "a", "b"),
+                                 show="tree headings", height=6, style="Cue.Treeview",
+                                 selectmode="browse")
+        # Cột đầu chỉ chứa chấm trạng thái. Màu nằm ở chấm, chữ luôn giữ màu mực.
         self.tree.column("#0", width=30, minwidth=30, stretch=False, anchor="center")
         self.tree.heading("#0", text="")
         self.dots = {name: rounded.dot_image(9, colour, box=14)
@@ -455,32 +509,32 @@ class App(ttk.Frame):
             ("no", "#", 34, "e", False),
             ("name", "Tên file", 200, "w", True),
             ("size", "Dung lượng", 88, "e", False),
-            ("stt", "Nguyên ngữ", 122, "w", False),
-            ("srt", "Phụ đề", 122, "w", False),
+            ("a", "", 118, "w", False),
+            ("b", "", 118, "w", False),
         ):
             self.tree.heading(key, text=title, anchor=anchor)
-            # Chỉ cột tên file co giãn. Các cột còn lại vừa khít nội dung dài nhất
-            # ("Đang nhận dạng…", "Xong · 182 khối") để không bị cắt chữ.
-            self.tree.column(key, width=width, minwidth=width if not stretch else 140,
+            self.tree.column(key, width=width, minwidth=width if not stretch else 110,
                              anchor=anchor, stretch=stretch)
-
         self.tree.grid(row=0, column=0, sticky="nsew")
         self._scrollbar(box, self.tree).grid(row=0, column=1, sticky="ns")
+        # Treeview không tự co cột giãn được khi cửa sổ hẹp lại, nên tự tính:
+        # cột tên file nhận phần còn lại sau các cột cố định.
+        fixed = 30 + 34 + 88 + 118 + 118
+        self.tree.bind("<Configure>", lambda e: self.tree.column(
+            "name", width=max(e.width - fixed - 4, 110)))
 
-        # Thứ tự khai báo quyết định thứ tự ưu tiên: nền của dòng đang chạy và
-        # dòng lỗi phải đè lên nền sọc.
         self.tree.tag_configure("odd", background=theme.ZEBRA)
         for name, tint in theme.ROW_TINTS.items():
             self.tree.tag_configure(name, background=tint)
 
-        # Bảng trống thì hiện lời mời hành động thay vì một khoảng trắng.
         self.empty = ttk.Frame(box, style="OnCard.TFrame")
-        ttk.Label(self.empty, text="Chưa có video nào",
+        self.var_empty_title = tk.StringVar(value="Chưa có video nào")
+        ttk.Label(self.empty, textvariable=self.var_empty_title,
                   style="EmptyTitle.TLabel").pack()
         self.var_empty = tk.StringVar(value="Chọn thư mục chứa video để bắt đầu.")
         ttk.Label(self.empty, textvariable=self.var_empty,
                   style="EmptyHint.TLabel").pack(pady=(4, 12))
-        ttk.Button(self.empty, text="Chọn thư mục", style="CardRounded.TButton",
+        ttk.Button(self.empty, text="Chọn thư mục…", style="CardRounded.TButton",
                    command=self._pick_dir).pack()
 
         self.tree.bind("<ButtonPress-1>", self._drag_start)
@@ -491,17 +545,21 @@ class App(ttk.Frame):
         tools.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(8, 0))
         tools.columnconfigure(0, weight=1)
         ttk.Label(tools, style="CardHint.TLabel", text=(
-            "Kéo dòng để đổi thứ tự. Thứ tự này cũng là thứ tự nối khi gộp video."
+            "Kéo dòng để đổi thứ tự."
         )).grid(row=0, column=0, sticky="w")
-        ttk.Button(tools, text="↑ Lên", style="Quiet.TButton",
-                   command=lambda: self._nudge(-1)).grid(row=0, column=1)
-        ttk.Button(tools, text="↓ Xuống", style="Quiet.TButton",
-                   command=lambda: self._nudge(1)).grid(row=0, column=2)
-        ttk.Button(tools, text="Sắp lại theo tên", style="Quiet.TButton",
-                   command=self._reset_order).grid(row=0, column=3)
+        for column, (text, command) in enumerate((
+            ("↑ Lên", lambda: self._nudge(-1)),
+            ("↓ Xuống", lambda: self._nudge(1)),
+            ("Sắp lại theo tên", self._reset_order),
+        ), start=1):
+            ttk.Button(tools, text=text, style="Quiet.TButton",
+                       command=command).grid(row=0, column=column)
+        self.btn_merge = ttk.Button(tools, text="Gộp video…", style="Quiet.TButton",
+                                    command=self._merge_videos)
+        self.btn_merge.grid(row=0, column=4)
 
     def _build_log(self, parent) -> None:
-        frame = ttk.Frame(parent, style="Card.TFrame", padding=(14, 8, 12, 12))
+        frame = self._card(parent, padding=(14, 8, 12, 12))
         frame.rowconfigure(1, weight=1)
         frame.columnconfigure(0, weight=1)
         self.log_frame = frame
@@ -520,31 +578,174 @@ class App(ttk.Frame):
         for level, color in theme.LOG_COLORS.items():
             self.log.tag_configure(level, foreground=color)
 
-    def _build_progress_card(self, parent) -> None:
-        """Thẻ Tiến độ - thứ người dùng nhìn suốt hàng giờ khi để app chạy.
+    def _build_asr_page(self, parent) -> ttk.Frame:
+        page = ttk.Frame(parent)
+        page.columnconfigure(0, weight=1)
+        card = self._card(page, padding=(18, 14, 18, 16))
+        card.grid(row=0, column=0, sticky="ew")
+        for col in (1, 3):
+            card.columnconfigure(col, weight=1)
 
-        Theo dạng "meter" của dataviz: vòng tròn cho một tỉ lệ duy nhất, rãnh là
-        bậc nhạt của chính màu đó, và đúng một con số chủ đạo ở giữa.
-        """
-        parent.columnconfigure(1, minsize=292)
-        card = ttk.Frame(parent, style="Card.TFrame", padding=(18, 14, 18, 18))
-        card.grid(row=0, column=1, sticky="nsew", padx=(14, 0))
+        ttk.Label(card, text="Model Whisper", style="CardTitle.TLabel").grid(
+            row=0, column=0, columnspan=4, sticky="w", pady=(0, 8))
+        self.var_model = tk.StringVar()
+        self._combo(card, 1, 0, "Model", self.var_model, MODELS, self._on_model_change)
+        self.var_compute = tk.StringVar()
+        self._combo(card, 1, 2, "Compute type", self.var_compute, COMPUTE_TYPES)
+        self.var_variant = tk.StringVar()
+        self._combo(card, 2, 0, "Chữ Trung", self.var_variant,
+                    [label for label, _ in CHINESE_VARIANTS])
+
+        tools = ttk.Frame(card, style="OnCard.TFrame")
+        tools.grid(row=3, column=0, columnspan=4, sticky="w", pady=(8, 0))
+        ttk.Label(tools, text="Batch size", style="CardMuted.TLabel").grid(row=0, column=0)
+        self.var_batch = tk.IntVar(value=8)
+        ttk.Spinbox(tools, from_=1, to=32, textvariable=self.var_batch, width=5).grid(
+            row=0, column=1, padx=(8, 22))
+        self.var_vad = tk.BooleanVar(value=True)
+        ttk.Checkbutton(tools, text="Lọc khoảng lặng", variable=self.var_vad,
+                        style="OnCard.TCheckbutton").grid(row=0, column=2, padx=(0, 18))
+        self.var_filter = tk.BooleanVar(value=True)
+        ttk.Checkbutton(tools, text="Lọc câu rác", variable=self.var_filter,
+                        style="OnCard.TCheckbutton").grid(row=0, column=3)
+
+        hint = ttk.Label(card, style="CardHint.TLabel", justify="left", text=(
+            "large-v3 chính xác nhất cho tiếng Trung và tiếng Việt. Báo hết VRAM thì đổi "
+            "Compute type sang int8_float16 hoặc giảm Batch size. Lọc câu rác bỏ những "
+            "câu Whisper hay bịa ở đoạn nhạc nền, như lời kêu gọi đăng ký kênh."))
+        hint.grid(row=4, column=0, columnspan=4, sticky="ew", pady=(10, 0))
+        self._wrap(hint)
+
+        ttk.Separator(card).grid(row=5, column=0, columnspan=4, sticky="ew", pady=14)
+        ttk.Label(card, text="Thư mục model", style="CardMuted.TLabel").grid(
+            row=6, column=0, sticky="w", padx=(0, 12))
+        row = ttk.Frame(card, style="OnCard.TFrame")
+        row.grid(row=6, column=1, columnspan=3, sticky="ew")
+        row.columnconfigure(0, weight=1)
+        self.var_model_dir = tk.StringVar()
+        ttk.Entry(row, textvariable=self.var_model_dir, style="Card.TEntry",
+                  font=(self.fonts["ui"], theme.SIZE_HINT)).grid(row=0, column=0, sticky="ew")
+        ttk.Button(row, text="Chọn…", command=self._pick_model_dir,
+                   style="CardRounded.TButton").grid(row=0, column=1, padx=(8, 0))
+        ttk.Button(row, text="Mặc định", command=self._reset_model_dir,
+                   style="CardRounded.TButton").grid(row=0, column=2, padx=(6, 0))
+        hint = ttk.Label(card, style="CardHint.TLabel", justify="left", text=(
+            "Để trống là dùng models\\ cạnh app. Trỏ vào cache HuggingFace nếu muốn "
+            "dùng lại model đã tải cho phần mềm khác."))
+        hint.grid(row=7, column=1, columnspan=3, sticky="ew", pady=(5, 0))
+        self._wrap(hint)
+        return page
+
+    def _build_gemini_page(self, parent) -> ttk.Frame:
+        page = ttk.Frame(parent)
+        page.columnconfigure(0, weight=1, uniform="half")
+        page.columnconfigure(1, weight=1, uniform="half")
+        page.rowconfigure(1, weight=1)
+
+        # --- key và model ---
+        card = self._card(page, padding=(18, 14, 18, 16))
+        card.grid(row=0, column=0, columnspan=2, sticky="ew")
+        card.columnconfigure(1, weight=1)
+        ttk.Label(card, text="API key", style="CardTitle.TLabel").grid(
+            row=0, column=0, columnspan=3, sticky="w", pady=(0, 8))
+        keys = ttk.Frame(card, style="OnCard.TFrame")
+        keys.grid(row=1, column=0, columnspan=3, sticky="ew")
+        keys.columnconfigure(0, weight=1)
+        self.keys_box = self._text(keys, height=3, mono=True)
+        self.keys_box.grid(row=0, column=0, sticky="ew")
+        self._scrollbar(keys, self.keys_box).grid(row=0, column=1, sticky="ns")
+        self.btn_eye = ttk.Button(keys, text="Hiện key", width=10, style="CardRounded.TButton",
+                                  command=self._toggle_key_visibility)
+        self.btn_eye.grid(row=0, column=2, sticky="n", padx=(8, 0))
+        hint = ttk.Label(card, style="CardHint.TLabel", justify="left", text=(
+            "Mỗi dòng một key, tạo miễn phí tại aistudio.google.com/apikey. Hết hạn mức thì "
+            "tự chuyển key kế tiếp. Google tính hạn mức theo project, nên nhiều key cùng "
+            "project vẫn chung quota."))
+        hint.grid(row=2, column=0, columnspan=3, sticky="ew", pady=(5, 12))
+        self._wrap(hint)
+
+        ttk.Label(card, text="Model", style="CardMuted.TLabel").grid(row=3, column=0, sticky="w")
+        bottom = ttk.Frame(card, style="OnCard.TFrame")
+        bottom.grid(row=3, column=1, columnspan=2, sticky="ew", padx=(10, 0))
+        self.var_gemini_model = tk.StringVar(value=DEFAULT_GEMINI_MODEL)
+        self.combo_gemini = ttk.Combobox(bottom, textvariable=self.var_gemini_model,
+                                         values=SUGGESTED_MODELS, width=28,
+                                         style="Card.TCombobox")
+        self.combo_gemini.grid(row=0, column=0)
+        self.btn_models = ttk.Button(bottom, text="Lấy danh sách", style="CardRounded.TButton",
+                                     command=self._refresh_models)
+        self.btn_models.grid(row=0, column=1, padx=(8, 6))
+        self.btn_check_keys = ttk.Button(bottom, text="Kiểm tra key",
+                                         style="CardRounded.TButton", command=self._check_keys)
+        self.btn_check_keys.grid(row=0, column=2)
+
+        # --- dịch phụ đề ---
+        card = self._card(page, padding=(18, 14, 18, 16))
+        card.grid(row=1, column=0, sticky="nsew", pady=(12, 0), padx=(0, 6))
+        card.columnconfigure(0, weight=1)
+        card.rowconfigure(2, weight=1)
+        head = ttk.Frame(card, style="OnCard.TFrame")
+        head.grid(row=0, column=0, sticky="ew")
+        head.columnconfigure(0, weight=1)
+        ttk.Label(head, text="Dịch phụ đề", style="CardTitle.TLabel").grid(
+            row=0, column=0, sticky="w")
+        self.var_preset = tk.StringVar(value=PROMPT_PRESETS[0][0])
+        preset = ttk.Combobox(head, textvariable=self.var_preset, width=31, state="readonly",
+                              values=[label for label, _ in PROMPT_PRESETS],
+                              style="Card.TCombobox")
+        preset.grid(row=0, column=1, sticky="e")
+        preset.bind("<<ComboboxSelected>>", self._apply_preset)
+        hint = ttk.Label(card, style="CardHint.TLabel", justify="left", text=(
+            "Dặn cách xưng hô và văn phong. Tiếng Trung không phân biệt vai vế nên máy "
+            "dịch phải tự đoán; chọn một mẫu rồi sửa cho hợp phim."))
+        hint.grid(row=1, column=0, sticky="ew", pady=(6, 6))
+        self._wrap(hint)
+        self.prompt_box = self._text(card, height=4)
+        self.prompt_box.grid(row=2, column=0, sticky="nsew")
+        size = ttk.Frame(card, style="OnCard.TFrame")
+        size.grid(row=3, column=0, sticky="w", pady=(10, 0))
+        ttk.Label(size, text="Mỗi lần gửi", style="CardMuted.TLabel").grid(row=0, column=0)
+        self.var_translate_batch = tk.IntVar(value=200)
+        ttk.Spinbox(size, from_=20, to=500, increment=20, width=6,
+                    textvariable=self.var_translate_batch).grid(row=0, column=1, padx=(8, 6))
+        ttk.Label(size, text="dòng", style="CardMuted.TLabel").grid(row=0, column=2)
+
+        # --- biên tập văn bản ---
+        card = self._card(page, padding=(18, 14, 18, 16))
+        card.grid(row=1, column=1, sticky="nsew", pady=(12, 0), padx=(6, 0))
+        card.columnconfigure(0, weight=1)
+        card.rowconfigure(2, weight=1)
+        ttk.Label(card, text="Biên tập văn bản", style="CardTitle.TLabel").grid(
+            row=0, column=0, sticky="w")
+        hint = ttk.Label(card, style="CardHint.TLabel", justify="left", text=(
+            "Ghi tên riêng, thuật ngữ hay bị nghe sai, mỗi dòng một mục. AI chỉ sửa chính "
+            "tả, dấu câu và chia đoạn; phần nào thêm hoặc bớt quá nhiều chữ so với bản gốc "
+            "sẽ giữ nguyên bản chép lời."))
+        hint.grid(row=1, column=0, sticky="ew", pady=(6, 6))
+        self._wrap(hint)
+        self.notes_box = self._text(card, height=4)
+        self.notes_box.grid(row=2, column=0, sticky="nsew")
+        return page
+
+    def _build_progress_card(self, parent) -> None:
+        """Thẻ Tiến độ - thứ người dùng nhìn suốt hàng giờ khi để app chạy."""
+        card = self._card(parent, padding=(18, 14, 18, 18))
+        card.grid(row=0, column=0, sticky="nsew")
         card.columnconfigure(0, weight=1, uniform="tile")
         card.columnconfigure(1, weight=1, uniform="tile")
 
         ttk.Label(card, text="Tiến độ", style="CardTitle.TLabel").grid(
             row=0, column=0, columnspan=2, sticky="w")
-
-        self.ring = Ring(card, size=196, thickness=15, fonts=self.fonts)
+        self.ring = Ring(card, size=184, thickness=14, fonts=self.fonts)
         self.ring.grid(row=1, column=0, columnspan=2, pady=(14, 14))
 
         self.var_file = tk.StringVar(value="")
         ttk.Label(card, textvariable=self.var_file, style="FileName.TLabel",
                   anchor="w").grid(row=2, column=0, columnspan=2, sticky="ew")
         self.var_status = tk.StringVar(value="Sẵn sàng")
-        stage = ttk.Label(card, textvariable=self.var_status, style="Stage.TLabel",
-                          anchor="w", justify="left", wraplength=250)
-        stage.grid(row=3, column=0, columnspan=2, sticky="ew", pady=(2, 0))
+        ttk.Label(card, textvariable=self.var_status, style="Stage.TLabel", anchor="w",
+                  justify="left", wraplength=PROGRESS_WIDTH - 60).grid(
+            row=3, column=0, columnspan=2, sticky="ew", pady=(2, 0))
 
         self.bar_file = ttk.Progressbar(card, maximum=100,
                                         style="CardPill.Horizontal.TProgressbar")
@@ -562,10 +763,9 @@ class App(ttk.Frame):
             ttk.Label(card, textvariable=self.tiles[key], style="TileValue.TLabel").grid(
                 row=row + 1, column=col, sticky="w", pady=(0, 10))
 
-        # Nút hành động chính nằm ngay dưới con số nó điều khiển.
         card.rowconfigure(9, weight=1)
-        self.btn_start = ttk.Button(card, text="Bắt đầu", style="CardAccent.TButton",
-                                    command=self._start)
+        self.btn_start = ttk.Button(card, text=START_LABEL[self.mode],
+                                    style="CardAccent.TButton", command=self._start)
         self.btn_start.grid(row=10, column=0, columnspan=2, sticky="ew", pady=(8, 0))
         self.btn_stop = ttk.Button(card, text="Dừng", style="CardRounded.TButton",
                                    command=self._stop, state="disabled")
@@ -574,24 +774,24 @@ class App(ttk.Frame):
     # ----- widget dùng lại ------------------------------------------------
 
     def _combo(self, parent, row, col, label, variable, values, callback=None) -> None:
-        ttk.Label(parent, text=label, style="Muted.TLabel").grid(
+        ttk.Label(parent, text=label, style="CardMuted.TLabel").grid(
             row=row, column=col, sticky="w", pady=5, padx=(0, 10))
         combo = ttk.Combobox(parent, textvariable=variable, values=values,
-                             state="readonly", width=22, style="Rounded.TCombobox")
+                             state="readonly", width=22, style="Card.TCombobox")
         combo.grid(row=row, column=col + 1, sticky="ew", pady=5, padx=(0, 20))
         if callback is not None:
             combo.bind("<<ComboboxSelected>>", callback)
 
     def _text(self, parent, height: int, mono: bool = False,
               readonly: bool = False, on_card: bool = False) -> tk.Text:
-        # relief="solid" của Tk luôn vẽ viền đen bất kể màu, nên viền mảnh có
-        # màu phải đi qua highlight. Ô nằm sẵn trên thẻ trắng thì bỏ viền luôn.
+        # relief="solid" của Tk luôn vẽ viền đen, nên viền mảnh có màu phải đi
+        # qua highlight. Nhật ký nằm sẵn trên thẻ trắng thì bỏ viền luôn.
         widget = tk.Text(
             parent, height=height, wrap="word", relief="flat", borderwidth=0,
             background=theme.PANEL, foreground=theme.INK,
             highlightthickness=0 if on_card else 1,
             highlightbackground=theme.LINE, highlightcolor=theme.ACCENT,
-            padx=10, pady=8,
+            padx=10, pady=8, undo=not readonly,
             insertbackground=theme.INK, selectbackground=theme.SELECT,
             font=(self.fonts["mono"] if mono else self.fonts["ui"],
                   theme.SIZE_HINT if mono else theme.SIZE_BODY),
@@ -611,6 +811,56 @@ class App(ttk.Frame):
         label.bind("<Configure>",
                    lambda e, w=label: w.configure(wraplength=max(e.width - 8, 220)))
 
+    # ----- điều hướng -----------------------------------------------------
+
+    def _navigate(self, page: str) -> None:
+        if page in COLUMNS and page != self.mode:
+            if self._running():
+                self._log(f"Đang chạy chế độ {PAGES[self.run_mode][0]}, "
+                          f"chờ xong rồi hãy chuyển.", "warn")
+                return
+            self.mode = page
+            self.settings.mode = page
+            self._apply_mode()
+        self._show_page(page)
+
+    def _show_page(self, page: str) -> None:
+        self.page = page
+        title, lead = PAGES[page]
+        self.var_title.set(title)
+        self.var_lead.set(lead)
+        for frame in (self.mode_view, self.asr_page, self.gemini_page):
+            frame.grid_remove()
+        if page in COLUMNS:
+            self.mode_view.grid(row=0, column=0, sticky="nsew")
+            self.folder_bar.grid()
+        else:
+            (self.asr_page if page == "asr" else self.gemini_page).grid(
+                row=0, column=0, sticky="nsew")
+            self.folder_bar.grid_remove()
+        self.sidebar.set_page(page, self.mode)
+
+    def _apply_mode(self) -> None:
+        """Đổi mọi thứ phụ thuộc chế độ: thẻ tuỳ chọn, cột bảng, quy trình, nút."""
+        if self.mode == "docx":
+            self.opts_srt.grid_remove()
+            self.opts_docx.grid(row=0, column=0, sticky="ew")
+        else:
+            self.opts_docx.grid_remove()
+            self.opts_srt.grid(row=0, column=0, sticky="ew")
+        (a, title_a), (b, title_b) = COLUMNS[self.mode]
+        self.tree.heading("a", text=title_a)
+        self.tree.heading("b", text=title_b)
+        self.btn_start.configure(text=START_LABEL[self.mode])
+        self._refresh_steps()
+        self._render_tree()
+
+    def _refresh_steps(self) -> None:
+        if self._running():
+            return
+        self.sidebar.set_steps(steps_for(self.mode, self.var_translate.get(),
+                                         self.var_doc_summary.get()))
+
     # ----- quét thư mục ---------------------------------------------------
 
     def _start_scan(self) -> None:
@@ -620,8 +870,7 @@ class App(ttk.Frame):
 
         folder = self.var_dir.get().strip()
         if not folder:
-            self.entries = []
-            self.order = []
+            self.entries, self.order = [], []
             self._render_tree()
             self.var_summary.set("Chưa chọn thư mục")
             return
@@ -641,90 +890,88 @@ class App(ttk.Frame):
         if token != self.scan_generation:
             return  # kết quả của lần quét đã bị thay thế
 
+        self.cells.clear()
+        self.finished = {"srt": {}, "docx": {}}
         if isinstance(result, Exception):
             self.entries, self.order = [], []
             self.by_path.clear()
-            self.stt_state.clear()
-            self.srt_state.clear()
-            self.has_srt.clear()
             self._render_tree()
             self.var_summary.set(f"Không quét được: {result}")
             return
 
         self.entries = result
         self.by_path = {str(e.video): e for e in result}
-        folder = Path(self.var_dir.get().strip())
-        self.var_subtitle.set(f"Thư mục đang mở: {folder.name or folder}")
         self.meter_mode = "folder"
         self.order = [str(e.video) for e in result]
-        self.stt_state, self.srt_state, self.has_srt = {}, {}, {}
         for entry in result:
             self._state_from_disk(entry)
         self._render_tree()
 
     def _state_from_disk(self, entry: Entry) -> None:
-        """Đọc lại tình trạng hai file từ đĩa thay vì suy đoán."""
+        """Đọc lại tình trạng các file từ đĩa thay vì suy đoán."""
         key = str(entry.video)
-        has_stt = has_subtitle(entry.stt)
-        has_final = has_subtitle(entry.srt)
+        has_stt, has_srt = has_subtitle(entry.stt), has_subtitle(entry.srt)
+        has_txt = bool(entry.txt) and has_subtitle(entry.txt)
+        has_docx = bool(entry.docx) and has_subtitle(entry.docx)
 
-        self.has_srt[key] = has_final
-        self.srt_state[key] = (SRT_HAVE, "have") if has_final else (SRT_TODO, "todo")
+        cells = self.cells.setdefault(key, {})
+        cells["srt"] = (HAVE, "have") if has_srt else (TODO, "todo")
         if has_stt:
-            self.stt_state[key] = (STT_HAVE, "have")
-        elif has_final:
-            # Có thể app đã dọn sau khi dịch, cũng có thể phụ đề do nơi khác
-            # làm - đừng khẳng định là "đã xoá".
-            self.stt_state[key] = (STT_NONE, "have")
+            cells["stt"] = (HAVE, "have")
+        elif has_srt:
+            # App có thể đã dọn sau khi dịch, cũng có thể phụ đề do nơi khác làm.
+            cells["stt"] = (NONE, "have")
         else:
-            self.stt_state[key] = (STT_TODO, "todo")
+            cells["stt"] = (TODO, "todo")
+        cells["txt"] = (HAVE, "have") if has_txt else (TODO, "todo")
+        cells["docx"] = (HAVE, "have") if has_docx else (TODO, "todo")
+        self.finished["srt"][key] = has_srt
+        self.finished["docx"][key] = has_docx
 
     # ----- bảng -----------------------------------------------------------
 
-    @staticmethod
-    def _row_tag(stt_tag: str, srt_tag: str) -> str:
-        """Trạng thái đáng chú ý nhất của một dòng."""
+    def _cell(self, key: str, column: str) -> tuple[str, str]:
+        return self.cells.get(key, {}).get(column, (TODO, "todo"))
+
+    def _row_status(self, key: str) -> str:
+        """Trạng thái cho chấm màu của chế độ đang mở. "wait" là đã có bản trung
+        gian (.stt hoặc .txt), chỉ còn thiếu bước sau."""
+        (a, _), (b, _) = COLUMNS[self.mode]
+        a_text, a_tag = self._cell(key, a)
+        _, b_tag = self._cell(key, b)
         for tag in ("error", "running", "todo"):
-            if stt_tag == tag or srt_tag == tag:
+            if tag in (a_tag, b_tag):
+                if tag == "todo" and a_tag == "have" and a_text != NONE:
+                    return "wait"
                 return tag
         return "have"
 
-    def _row_status(self, key: str) -> str:
-        """Trạng thái cho chấm màu: như ``_row_tag`` nhưng tách riêng "chờ dịch" -
-        đã có bản nguyên ngữ, chỉ còn thiếu bước dịch."""
-        stt_text, stt_tag = self.stt_state.get(key, (STT_TODO, "todo"))
-        _, srt_tag = self.srt_state.get(key, (SRT_TODO, "todo"))
-        status = self._row_tag(stt_tag, srt_tag)
-        if status == "todo" and stt_text == STT_HAVE:
-            return "wait"
-        return status
-
     def _row_look(self, key: str, position: int) -> tuple[tk.PhotoImage, tuple]:
-        """Chấm trạng thái và các tag nền cho một dòng."""
         status = self._row_status(key)
         zebra = "odd" if position % 2 else "even"
         return self.dots[status], (zebra, status)
 
+    def _is_done(self, key: str, mode: str | None = None) -> bool:
+        return self.finished[mode or self.mode].get(key, False)
+
     def _visible_keys(self) -> list[str]:
         only_todo = self.var_only_todo.get()
-        return [key for key in self.order
-                if not (only_todo and self.has_srt.get(key, False))]
+        return [key for key in self.order if not (only_todo and self._is_done(key))]
 
     def _render_tree(self) -> None:
         selected = self.tree.selection()
         self.tree.delete(*self.tree.get_children())
+        (a, _), (b, _) = COLUMNS[self.mode]
 
         for position, key in enumerate(self._visible_keys()):
             entry = self.by_path.get(key)
             if entry is None:
                 continue
-            stt_text, _ = self.stt_state.get(key, (STT_TODO, "todo"))
-            srt_text, _ = self.srt_state.get(key, (SRT_TODO, "todo"))
             image, tags = self._row_look(key, position)
             self.tree.insert(
                 "", "end", iid=key, image=image, tags=tags,
-                values=(self.order.index(key) + 1, entry.relative,
-                        format_size(entry.size), stt_text, srt_text),
+                values=(self.order.index(key) + 1, entry.relative, format_size(entry.size),
+                        self._cell(key, a)[0], self._cell(key, b)[0]),
             )
 
         for key in selected:
@@ -734,60 +981,63 @@ class App(ttk.Frame):
         self._update_summary()
 
     def _show_empty_state(self) -> None:
-        """Bảng không còn dòng nào thì hiện lời mời hành động giữa bảng."""
         if self.tree.get_children():
             self.empty.place_forget()
             return
+        self.var_empty_title.set("Chưa có video nào")
         if not self.var_dir.get().strip():
             self.var_empty.set("Chọn thư mục chứa video để bắt đầu.")
         elif not self.entries:
             self.var_empty.set("Thư mục này không có file video nào.")
         else:
-            self.var_empty.set("Mọi video đều đã có phụ đề.")
+            self.var_empty_title.set("Đã xong hết")
+            self.var_empty.set("Mọi video đều đã có phụ đề." if self.mode == "srt"
+                               else "Mọi video đều đã có tài liệu .docx.")
         self.empty.place(relx=0.5, rely=0.5, anchor="center")
 
     def _update_summary(self) -> None:
         if not self.entries:
-            self.var_summary.set("Không có video nào trong thư mục")
+            if self.var_dir.get().strip():
+                self.var_summary.set("Không có video nào trong thư mục")
+            self._update_meter()
             return
 
         total = len(self.entries)
-        size = sum(e.size for e in self.entries)
-        done = sum(1 for e in self.entries if self.has_srt.get(str(e.video), False))
-        waiting = sum(1 for e in self.entries
-                      if self.stt_state.get(str(e.video), ("", ""))[0] == STT_HAVE
-                      and not self.has_srt.get(str(e.video), False))
+        size = format_size(sum(e.size for e in self.entries))
+        keys = [str(e.video) for e in self.entries]
+        done = sum(1 for key in keys if self._is_done(key))
+        middle = "stt" if self.mode == "srt" else "txt"
+        waiting = sum(1 for key in keys
+                      if not self._is_done(key) and self._cell(key, middle)[0] == HAVE)
 
-        text = f"{total} video, {format_size(size)} · {done} xong, {total - done} chưa"
+        text = f"{total} video ({size}): {done} xong, {total - done} chưa"
         if waiting:
-            text += f", {waiting} chờ dịch"
+            text += (f", {waiting} chờ dịch" if self.mode == "srt"
+                     else f", {waiting} đã có .txt")
         self.var_summary.set(text)
         self._update_meter()
 
     def _set_state(self, path: Path | None, column: str, text: str, tag: str,
-                   has_srt: bool | None = None) -> None:
-        """Cập nhật một ô trạng thái. ``column`` là "stt" hoặc "srt"."""
+                   done: bool | None = None) -> None:
+        """Cập nhật một ô trạng thái. ``column``: stt, srt, txt hoặc docx."""
         if path is None:
             return
         key = str(path)
-        store = self.stt_state if column == "stt" else self.srt_state
-        store[key] = (text, tag)
-        if has_srt is not None:
-            self.has_srt[key] = has_srt
+        self.cells.setdefault(key, {})[column] = (text, tag)
+        mode = "srt" if column in ("stt", "srt") else "docx"
+        if done is not None:
+            self.finished[mode][key] = done
 
-        if self.tree.exists(key):
-            _, stt_tag = self.stt_state.get(key, (STT_TODO, "todo"))
-            _, srt_tag = self.srt_state.get(key, (SRT_TODO, "todo"))
-            row_tag = self._row_tag(stt_tag, srt_tag)
-
-            if self.var_only_todo.get() and self.has_srt.get(key, False) \
-                    and row_tag not in ("running", "error"):
+        if mode == self.mode and self.tree.exists(key):
+            status = self._row_status(key)
+            if self.var_only_todo.get() and self._is_done(key) \
+                    and status not in ("running", "error"):
                 self.tree.delete(key)
                 self._update_summary()
                 return
-
+            (a, _), _ = COLUMNS[mode]
             image, tags = self._row_look(key, self.tree.index(key))
-            self.tree.set(key, column, text)
+            self.tree.set(key, "a" if column == a else "b", text)
             self.tree.item(key, image=image, tags=tags)
             self.tree.see(key)
         self._update_summary()
@@ -797,7 +1047,7 @@ class App(ttk.Frame):
     def _sync_order(self) -> None:
         """Đưa thứ tự đang hiện trên bảng về lại danh sách đầy đủ.
 
-        Lúc đang bật bộ lọc thì bảng chỉ có một phần; những dòng bị ẩn phải giữ
+        Lúc đang bật bộ lọc thì bảng chỉ có một phần; những dòng bị ẩn giữ
         nguyên chỗ cũ, nên chỉ hoán các vị trí mà dòng đang hiện chiếm giữ.
         """
         visible = list(self.tree.get_children())
@@ -832,7 +1082,6 @@ class App(ttk.Frame):
         self._sync_order()
 
     def _nudge(self, step: int) -> None:
-        """Đẩy dòng đang chọn lên hoặc xuống một bậc."""
         chosen = self.tree.selection()
         if not chosen:
             return
@@ -870,6 +1119,7 @@ class App(ttk.Frame):
         self.keys_box.insert("1.0", "\n".join(shown))
         self.keys_box.configure(state="disabled" if hidden else "normal")
         self.btn_eye.configure(text="Hiện key" if hidden else "Ẩn key")
+        self._refresh_advice()
 
     def _toggle_key_visibility(self) -> None:
         self._show_keys(not self.keys_hidden)
@@ -929,6 +1179,10 @@ class App(ttk.Frame):
 
     # ----- đồng bộ với Settings -------------------------------------------
 
+    @staticmethod
+    def _language_label(code: str | None) -> str:
+        return next((label for label, lang in LANGUAGES if lang == code), LANGUAGES[0][0])
+
     def _apply_settings(self) -> None:
         s = self.settings
         self.var_dir.set(s.input_dir)
@@ -944,31 +1198,29 @@ class App(ttk.Frame):
         self.var_keep_stt.set(s.keep_stt)
         self.var_translate_batch.set(s.translate_batch_size)
         self.var_gemini_model.set(s.gemini_model or DEFAULT_GEMINI_MODEL)
+        self.var_doc_summary.set(s.doc_summary)
 
         self.prompt_box.delete("1.0", "end")
         self.prompt_box.insert("1.0", s.translate_prompt)
+        self.notes_box.delete("1.0", "end")
+        self.notes_box.insert("1.0", s.doc_notes)
 
         self._keys = list(s.gemini_keys)
-        # Có key sẵn thì che ngay, chưa có thì để mở cho dễ dán vào.
         self._show_keys(s.hide_keys and bool(self._keys))
 
-        self.var_language.set(next(
-            (label for label, code in LANGUAGES if code == s.language), LANGUAGES[0][0]))
+        self.var_language.set(self._language_label(s.language))
+        self.var_doc_language.set(self._language_label(s.doc_language))
         self.var_variant.set(next(
             (label for label, code in CHINESE_VARIANTS if code == s.chinese_variant),
             CHINESE_VARIANTS[0][0]))
 
-        self.panel_options.set_expanded(s.panel_options_open, notify=False)
-        self.panel_translate.set_expanded(s.panel_translate_open, notify=False)
+        for var in (self.var_language, self.var_doc_language, self.var_model,
+                    self.var_translate, self.var_gemini_model):
+            var.trace_add("write", lambda *_: self._refresh_advice())
+        for var in (self.var_translate, self.var_doc_summary):
+            var.trace_add("write", lambda *_: self._refresh_steps())
+        self._apply_mode()
         self._refresh_advice()
-
-        # Tiêu đề khung lúc gập phải nói được thiết lập bên trong, nên bám theo
-        # mọi ô có thể đổi.
-        for var in (self.var_language, self.var_model, self.var_compute,
-                    self.var_translate, self.var_gemini_model, self.var_keep_stt,
-                    self.var_translate_batch):
-            var.trace_add("write", lambda *_: self._refresh_summaries())
-        self._refresh_summaries()
 
     def _collect_settings(self) -> Settings:
         s = self.settings
@@ -977,7 +1229,10 @@ class App(ttk.Frame):
         s.overwrite = self.var_overwrite.get()
         s.model = self.var_model.get()
         s.compute_type = self.var_compute.get()
-        s.batch_size = max(1, int(self.var_batch.get()))
+        try:
+            s.batch_size = max(1, int(self.var_batch.get()))
+        except (tk.TclError, ValueError):
+            s.batch_size = 8
         s.vad_filter = self.var_vad.get()
         s.filter_hallucinations = self.var_filter.get()
         s.model_dir = self.var_model_dir.get().strip()
@@ -991,80 +1246,37 @@ class App(ttk.Frame):
         s.gemini_model = self.var_gemini_model.get().strip() or DEFAULT_GEMINI_MODEL
         s.translate_prompt = self.prompt_box.get("1.0", "end").strip()
         s.language = dict(LANGUAGES).get(self.var_language.get())
+        s.doc_language = dict(LANGUAGES).get(self.var_doc_language.get())
+        s.doc_summary = self.var_doc_summary.get()
+        s.doc_notes = self.notes_box.get("1.0", "end").strip()
         s.chinese_variant = dict(CHINESE_VARIANTS).get(self.var_variant.get(), "s")
-        s.panel_options_open = self.panel_options.expanded
-        s.panel_translate_open = self.panel_translate.expanded
+        s.mode = self.mode
         s.hide_keys = self.keys_hidden
         return s
 
-    def _refresh_summaries(self) -> None:
-        language = self.var_language.get().split(" (")[0]
-        self.panel_options.set_summary(
-            f"{self.var_model.get()}, {language}, {self.var_compute.get()}")
-
-        if not self.var_translate.get():
-            self.panel_translate.set_summary("tắt")
-        else:
-            count = len(self._keys)
-            keys = f"{count} key" if count else "chưa có key"
-            keep = ", giữ .stt" if self.var_keep_stt.get() else ""
-            try:
-                batch = f", {int(self.var_translate_batch.get())} dòng/lần"
-            except (tk.TclError, ValueError):
-                batch = ""
-            self.panel_translate.set_summary(
-                f"{self.var_gemini_model.get()}, {keys}{batch}{keep}")
-        self._refresh_advice()
-
     def _refresh_advice(self) -> None:
-        language = dict(LANGUAGES).get(self.var_language.get())
-        text, level = model_advice(language, self.var_model.get())
-        self.lbl_advice.configure(
-            text=text, style="Warn.TLabel" if level == "warn" else "Hint.TLabel")
-
-    def _on_section_toggle(self) -> None:
-        self._refresh_summaries()
-        self.settings.panel_options_open = self.panel_options.expanded
-        self.settings.panel_translate_open = self.panel_translate.expanded
-        self.settings.save()
-
-    # ----- bố cục co theo cửa sổ ------------------------------------------
-
-    def _arm_fit(self) -> None:
-        self._fit_armed = True
-        self._fit_to_window()
-
-    def _on_window_resize(self, event) -> None:
-        if event.widget is not self.master or not self._fit_armed:
+        """Dòng gợi ý dưới ô ngôn ngữ: model có hợp không, có thiếu key không."""
+        if not hasattr(self, "lbl_advice_docx"):
             return
-        if self._fit_job is not None:
-            self.after_cancel(self._fit_job)
-        self._fit_job = self.after(150, self._fit_to_window)
+        model = self.var_model.get()
+        has_keys = bool(self._keys) or (not self.keys_hidden and
+                                        self.keys_box.get("1.0", "end").strip())
 
-    def _fit_to_window(self) -> None:
-        """Cửa sổ không đủ cao thì gập bớt khung cho bảng danh sách có chỗ.
+        text, level = model_advice(dict(LANGUAGES).get(self.var_language.get()), model)
+        if self.var_translate.get() and not has_keys:
+            text, level = "Bật dịch nhưng chưa có API key Gemini. Thêm ở trang Gemini AI.", "warn"
+        self.lbl_advice_srt.configure(
+            text=text, style="CardWarn.TLabel" if level == "warn" else "CardHint.TLabel")
 
-        Chỉ gập chứ không bao giờ tự mở, và không ghi đè lựa chọn đã lưu.
-        """
-        self._fit_job = None
-        if not self.winfo_exists():
-            return
-        self.update_idletasks()
-        available = self.winfo_height()
-        if available <= 1:
-            return
-
-        folded = []
-        for panel in (self.panel_translate, self.panel_options):
-            if self.winfo_reqheight() <= available:
-                break
-            if panel.expanded:
-                panel.set_expanded(False, notify=False)
-                folded.append(panel.title)
-                self.update_idletasks()
-
-        if folded:
-            self._refresh_summaries()
+        text, level = model_advice(dict(LANGUAGES).get(self.var_doc_language.get()), model)
+        if level != "warn":
+            text = ("Ra hai file cạnh video: .txt (chép lời thô) và .docx (đã biên tập). "
+                    "AI không được thêm nội dung; phần nào lệch nhiều so với bản gốc sẽ "
+                    "giữ nguyên bản chép lời.")
+        if not has_keys:
+            text, level = ("Cần API key Gemini để biên tập. Thêm ở trang Gemini AI.", "warn")
+        self.lbl_advice_docx.configure(
+            text=text, style="CardWarn.TLabel" if level == "warn" else "CardHint.TLabel")
 
     # ----- hành động ------------------------------------------------------
 
@@ -1091,25 +1303,23 @@ class App(ttk.Frame):
         self.prompt_box.delete("1.0", "end")
         self.prompt_box.insert("1.0", text)
 
-    def _on_language_change(self, _event=None) -> None:
+    def _on_language_change(self, mode: str) -> None:
         """Model distil chỉ biết tiếng Anh, tự đưa về large-v3 khi chọn tiếng khác."""
-        code = dict(LANGUAGES).get(self.var_language.get())
+        var = self.var_language if mode == "srt" else self.var_doc_language
+        code = dict(LANGUAGES).get(var.get())
         if code != "en" and self.var_model.get() in ENGLISH_ONLY_MODELS:
             self.var_model.set("large-v3")
             self._log("Model distil-* chỉ hiểu tiếng Anh, đã chuyển về large-v3.", "warn")
         self._refresh_advice()
 
     def _on_model_change(self, _event=None) -> None:
-        code = dict(LANGUAGES).get(self.var_language.get())
-        if self.var_model.get() in ENGLISH_ONLY_MODELS and code != "en":
-            self.var_language.set(next(
-                label for label, lang in LANGUAGES if lang == "en"))
-            self._log("Model này chỉ hiểu tiếng Anh, đã chuyển ngôn ngữ sang English.",
-                      "warn")
+        if self.var_model.get() in ENGLISH_ONLY_MODELS:
+            self._log("Model này chỉ hiểu tiếng Anh. Chế độ nào đang chọn ngôn ngữ khác "
+                      "sẽ báo lỗi khi chạy.", "warn")
         self._refresh_advice()
 
     def _busy(self, busy: bool) -> None:
-        for button in (self.btn_start, self.btn_translate, self.btn_merge):
+        for button in (self.btn_start, self.btn_translate, self.btn_reedit, self.btn_merge):
             button.configure(state="disabled" if busy else "normal")
         self.btn_stop.configure(state="normal" if busy else "disabled")
 
@@ -1123,15 +1333,26 @@ class App(ttk.Frame):
             return False
         return True
 
-    def _launch(self, action, status: str) -> None:
+    def _keys_ready(self, why: str) -> bool:
+        if self._read_keys():
+            return True
+        messagebox.showerror("Chưa có API key", f"{why} cần API key Gemini. "
+                             "Dán key vào trang Gemini AI.")
+        self._navigate("gemini")
+        return False
+
+    def _launch(self, action, status: str, mode: str) -> None:
         """Chuẩn bị rồi chạy một công việc dài ở thread riêng."""
         settings = self._collect_settings()
         settings.save()
         self.cancel.clear()
+        self.run_mode = mode
         self.bar_file["value"] = 0
         self._busy(True)
         self.var_status.set(status)
         self._start_clock()
+        self.sidebar.set_steps(steps_for(mode, settings.translate_enabled, settings.doc_summary))
+        self._step("scan")
 
         def work() -> None:
             try:
@@ -1146,15 +1367,29 @@ class App(ttk.Frame):
     def _start(self) -> None:
         if self._running() or not self._folder_ready():
             return
-        self._launch(pipeline.run, "Đang chuẩn bị…")
+        if self.mode == "docx":
+            if not self._keys_ready("Biên tập văn bản"):
+                return
+            self._launch(pipeline.run_documents, "Đang chuẩn bị…", "docx")
+        else:
+            if self.var_translate.get() and not self._keys_ready("Dịch phụ đề"):
+                return
+            self._launch(pipeline.run, "Đang chuẩn bị…", "srt")
 
     def _translate_existing(self) -> None:
-        if self._running() or not self._folder_ready():
+        if self._running() or not self._folder_ready() or not self._keys_ready("Dịch phụ đề"):
             return
-        if not self._read_keys():
-            messagebox.showerror("Chưa có API key", "Dán API key của Gemini vào ô trên.")
+        self._launch(pipeline.translate_existing, "Đang dịch…", "srt")
+
+    def _reedit_documents(self) -> None:
+        if self._running() or not self._folder_ready() \
+                or not self._keys_ready("Biên tập văn bản"):
             return
-        self._launch(pipeline.translate_existing, "Đang dịch…")
+
+        def action(settings, emit, cancel):
+            return pipeline.run_documents(settings, emit=emit, cancel=cancel, from_text=True)
+
+        self._launch(action, "Đang biên tập lại…", "docx")
 
     def _merge_videos(self) -> None:
         """Gộp video theo đúng thứ tự đang hiện trong bảng."""
@@ -1225,7 +1460,7 @@ class App(ttk.Frame):
     def _stop(self) -> None:
         self.cancel.set()
         self.btn_stop.configure(state="disabled")
-        self.var_status.set("Đang dừng, chờ file hiện tại xong…")
+        self.var_status.set("Đang dừng, chờ bước hiện tại xong…")
 
     # ----- đồng hồ và nhật ký ---------------------------------------------
 
@@ -1258,7 +1493,6 @@ class App(ttk.Frame):
         self._update_meter()
 
     def _overall(self) -> float:
-        """Phần đã chạy của cả loạt, tính cả phần dở của file đang làm."""
         if not self.run_total:
             return self.file_fraction
         return min(1.0, (self.run_done + self.file_fraction) / self.run_total)
@@ -1267,16 +1501,16 @@ class App(ttk.Frame):
         """Vẽ lại vòng tiến độ và bốn ô số liệu theo đúng tình trạng hiện tại."""
         if not hasattr(self, "ring"):
             return
-        mode = getattr(self, "meter_mode", "folder")
+        mode = self.meter_mode
         tiles = self.tiles
 
         if mode == "folder":
-            # Lúc rảnh, vòng cho biết thư mục đã làm xong bao nhiêu phần.
             total = len(self.entries)
-            done = sum(1 for e in self.entries if self.has_srt.get(str(e.video), False))
+            done = sum(1 for e in self.entries if self._is_done(str(e.video)))
+            noun = "phụ đề" if self.mode == "srt" else "tài liệu"
             if total:
                 self.ring.show(done / total, f"{round(done / total * 100)}%",
-                               f"{done} / {total} video đã xong")
+                               f"{done} / {total} video có {noun}")
             else:
                 self.ring.show(0.0, "—", "chưa có video")
             for key in tiles:
@@ -1293,7 +1527,7 @@ class App(ttk.Frame):
             self.ring.show(overall, percent, caption)
             tiles["elapsed"].set(pipeline.format_duration(elapsed))
             tiles["started"].set(f"{self.started_at:%H:%M}")
-            # Chưa đủ dữ liệu thì đừng đoán bừa - vài phần trăm đầu ước tính rất lệch.
+            # Vài phần trăm đầu ước tính còn lệch nhiều, đừng đoán bừa.
             if overall >= 0.03:
                 remaining = elapsed * (1 - overall) / overall
                 tiles["remaining"].set("~" + pipeline.format_duration(remaining))
@@ -1304,7 +1538,6 @@ class App(ttk.Frame):
                 tiles["finish"].set("—")
             return
 
-        # Đã xong hoặc đã dừng: giữ nguyên kết quả của lượt vừa chạy.
         caption = "hoàn tất" if mode == "done" else "đã dừng"
         self.ring.show(1.0 if mode == "done" else overall,
                        "100%" if mode == "done" else percent, caption)
@@ -1312,6 +1545,10 @@ class App(ttk.Frame):
         tiles["remaining"].set("0 giây" if mode == "done" else "—")
         tiles["started"].set(f"{self.started_at:%H:%M}")
         tiles["finish"].set(f"{self.finished_at:%H:%M}")
+
+    def _step(self, key: str | None, state: str = "run") -> None:
+        self.step_current = key
+        self.sidebar.show_progress(key, state)
 
     def _clear_log(self) -> None:
         self.log.configure(state="normal")
@@ -1340,6 +1577,8 @@ class App(ttk.Frame):
         self.after(POLL_INTERVAL_MS, self._drain)
 
     def _handle(self, event: pipeline.Event) -> None:
+        docx = event.mode == "docx"
+
         if event.kind == "scan":
             self.run_total = event.total
             self._update_meter()
@@ -1349,13 +1588,30 @@ class App(ttk.Frame):
             self.bar_file["value"] = 0
             self.file_fraction = 0.0
             self.var_file.set(_shorten(event.message, 38))
-            if event.stage == "translate":
+            if docx and event.stage == "transcribe":
+                self.var_status.set("Đang nhận dạng lời nói…")
+                self._set_state(event.path, "txt", "Đang nhận dạng…", "running")
+            elif docx:
+                self.var_status.set("AI đang biên tập…")
+                self._set_state(event.path, "docx", "Đang biên tập…", "running")
+            elif event.stage == "translate":
                 self.var_status.set("Đang dịch sang tiếng Việt…")
                 self._set_state(event.path, "srt", "Đang dịch…", "running")
             else:
-                self.var_status.set("Đang nhận dạng lời thoại…")
+                self.var_status.set("Đang nhận dạng lời nói…")
                 self._set_state(event.path, "stt", "Đang nhận dạng…", "running")
+            self._step(event.stage)
             self._update_meter()
+
+        elif event.kind == "stage":
+            self.var_status.set(event.message)
+            self._step(event.stage)
+            if event.stage == "txt":
+                self._set_state(event.path, "txt", HAVE, "have")
+            labels = {"txt": "Chờ biên tập…", "edit": "Đang biên tập…",
+                      "summary": "Đang tóm tắt…", "docx": "Đang ghi…"}
+            self._set_state(event.path, "docx", labels.get(event.stage, "Đang làm…"),
+                            "running")
 
         elif event.kind == "file_progress":
             self.bar_file["value"] = event.progress * 100
@@ -1364,6 +1620,7 @@ class App(ttk.Frame):
 
         elif event.kind == "translating":
             self.var_status.set("Đang dịch sang tiếng Việt…")
+            self._step("translate")
             self._set_state(event.path, "srt", "Đang dịch…", "running")
             self._log(event.message, event.level)
 
@@ -1374,7 +1631,10 @@ class App(ttk.Frame):
             self.bar_file["value"] = 100
             self.run_done = event.index
             self.file_fraction = 0.0
-            self._apply_file_done(event)
+            if docx:
+                self._apply_doc_done(event)
+            else:
+                self._apply_file_done(event)
             self._log(f"[{event.index}/{event.total}] {event.message}", event.level)
             self._update_meter()
 
@@ -1382,36 +1642,49 @@ class App(ttk.Frame):
             self.var_file.set("")
             self.var_status.set(event.message)
             self._log(event.message, event.level)
-            self._stop_clock(succeeded=event.level == "success")
+            succeeded = event.level == "success"
+            self._stop_clock(succeeded=succeeded)
             self._busy(False)
+            self._step(None, "done" if succeeded else "idle")
 
         else:
             self._log(event.message, event.level)
 
     def _apply_file_done(self, event: pipeline.Event) -> None:
-        """Đổ kết quả một file vào đúng hai cột trạng thái."""
+        """Chế độ phụ đề: đổ kết quả một file vào hai cột trạng thái."""
         only_translating = event.stage == "translate"
 
         if event.level == "error":
             column = "srt" if only_translating else "stt"
             self._set_state(event.path, column, "Lỗi", "error",
-                            has_srt=None if only_translating else False)
+                            done=None if only_translating else False)
             return
 
         if event.translated == "failed":
-            # Bản nguyên ngữ vẫn còn nguyên, chỉ thiếu mỗi bước dịch.
             self._set_state(event.path, "stt", f"Xong · {event.cues} khối", "have")
             self._set_state(event.path, "srt", "Lỗi", "error")
             return
 
-        self._set_state(event.path, "srt", f"Xong · {event.cues} khối",
-                        "have", has_srt=True)
-
-        # .stt còn hay đã dọn thì hỏi thẳng đĩa, khỏi đoán theo tuỳ chọn.
+        self._step("srt")
+        self._set_state(event.path, "srt", f"Xong · {event.cues} khối", "have", done=True)
         entry = self.by_path.get(str(event.path))
         if entry is not None:
             self._set_state(event.path, "stt",
-                            STT_HAVE if has_subtitle(entry.stt) else STT_GONE, "have")
+                            HAVE if has_subtitle(entry.stt) else GONE, "have")
+
+    def _apply_doc_done(self, event: pipeline.Event) -> None:
+        """Chế độ văn bản: cột .txt và cột .docx."""
+        if event.level == "error" and event.translated != "failed":
+            self._set_state(event.path, "txt", "Lỗi", "error", done=False)
+            self._set_state(event.path, "docx", TODO, "todo")
+            return
+        if event.translated == "failed":
+            # Bản chép lời vẫn còn, chỉ hỏng bước AI.
+            self._set_state(event.path, "txt", f"Xong · {event.cues} câu", "have")
+            self._set_state(event.path, "docx", "Lỗi", "error", done=False)
+            return
+        self._set_state(event.path, "txt", HAVE, "have")
+        self._set_state(event.path, "docx", f"Xong · {event.cues} đoạn", "have", done=True)
 
     def on_close(self) -> None:
         if self._running():
@@ -1427,10 +1700,10 @@ def main() -> int:
     root.title("VideoOCR")
 
     # Vừa với màn hình thật thay vì cố định một kích thước có thể tràn ra ngoài.
-    height = min(900, max(600, root.winfo_screenheight() - 150))
-    width = min(1040, max(780, root.winfo_screenwidth() - 120))
+    height = min(920, max(680, root.winfo_screenheight() - 140))
+    width = min(1360, max(1120, root.winfo_screenwidth() - 120))
     root.geometry(f"{width}x{height}")
-    root.minsize(760, 620)
+    root.minsize(1120, 680)
 
     app = App(root)
     root.protocol("WM_DELETE_WINDOW", app.on_close)

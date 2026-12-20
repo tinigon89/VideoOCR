@@ -12,12 +12,24 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from . import audio as audio_mod
-from . import chinese, cleaner, gpu
+from . import chinese, cleaner, gpu, transcript
 from .config import DEFAULT_ZH_PROMPT, Settings, resolve_model_dir
-from .scanner import Job, find_videos, has_subtitle, plan_jobs, stt_path_for
+from .document import DocInfo, render_docx, title_from_filename
+from .editor import DocumentEditor, DocSummary
+from .scanner import (
+    DocJob,
+    Job,
+    docx_path_for,
+    find_videos,
+    has_subtitle,
+    plan_documents,
+    plan_jobs,
+    stt_path_for,
+    txt_path_for,
+)
 from .subtitle import Cue, build_cues, finalize_cues, parse_srt, render_srt, wrap_text
 from .transcriber import OutOfMemoryError, Transcriber, TranscriptionError
-from .translator import GeminiTranslator, TranslationError
+from .translator import GeminiClient, GeminiTranslator, TranslationError
 
 # SRT ghi kèm BOM để PotPlayer/MPC-HC trên Windows không đoán nhầm bảng mã
 # và làm vỡ font chữ Trung.
@@ -36,7 +48,7 @@ class Cancelled(Exception):
 
 @dataclass
 class Event:
-    kind: str                       # log | scan | file_start | file_progress | file_done | finished
+    kind: str                       # log | scan | stage | file_start | file_progress | file_done | finished
     message: str = ""
     level: str = "info"             # info | warn | error | success
     index: int = 0
@@ -46,9 +58,12 @@ class Event:
     cues: int = 0                   # số khối phụ đề, chỉ có ở file_done thành công
     # Kết quả phần dịch: "" chưa/không dịch, "done", "skipped", "failed".
     translated: str = ""
-    # Công việc đang chạy: "transcribe" (nhận dạng, có thể kèm dịch) hoặc
-    # "translate" (chỉ dịch lại các .srt sẵn có).
+    # Bước đang chạy. Chế độ phụ đề: "transcribe" (nhận dạng, có thể kèm dịch)
+    # hoặc "translate" (chỉ dịch lại các .stt sẵn có). Chế độ văn bản thêm
+    # "txt", "edit", "summary", "docx" - giao diện dùng để sáng đúng bước.
     stage: str = "transcribe"
+    # Chế độ của lượt chạy: "srt" hoặc "docx".
+    mode: str = "srt"
 
 
 @dataclass
@@ -129,9 +144,13 @@ def _write_srt(cues: list[Cue], target: Path) -> None:
     Nếu bị tắt giữa chừng, lần chạy sau sẽ không thấy một file SRT cụt và
     tưởng nhầm là đã xong.
     """
-    text = render_srt(cues)
+    _write_text(render_srt(cues), target, SRT_ENCODING)
+
+
+def _write_text(text: str, target: Path, encoding: str) -> None:
+    """Ghi file chữ qua file tạm, chịu được khoá tạm của phần mềm diệt virus."""
     partial = target.with_suffix(target.suffix + ".part")
-    partial.write_text(text, encoding=SRT_ENCODING)
+    partial.write_text(text, encoding=encoding)
 
     try:
         _replace_with_retry(partial, target)
@@ -143,7 +162,7 @@ def _write_srt(cues: list[Cue], target: Path) -> None:
     # đổi tên, nhưng đổi lại không phí cả tiếng đồng hồ nhận dạng chỉ vì một
     # file bị giữ trong vài giây.
     try:
-        target.write_text(text, encoding=SRT_ENCODING)
+        target.write_text(text, encoding=encoding)
     except OSError:
         raise RuntimeError(
             f"Không ghi được {target.name}: file đang bị khoá, thường là do phần "
@@ -152,6 +171,24 @@ def _write_srt(cues: list[Cue], target: Path) -> None:
         ) from locked
 
     partial.unlink(missing_ok=True)
+
+
+def _write_binary(data: bytes, target: Path) -> None:
+    """Như ``_write_text`` nhưng cho file nhị phân (.docx).
+
+    File .docx đang mở trong Word thì Windows khoá hẳn, chờ bao lâu cũng không
+    ghi được - báo rõ để người dùng đóng Word rồi chạy lại.
+    """
+    partial = target.with_suffix(target.suffix + ".part")
+    partial.write_bytes(data)
+    try:
+        _replace_with_retry(partial, target)
+    except PermissionError as exc:
+        partial.unlink(missing_ok=True)
+        raise RuntimeError(
+            f"Không ghi được {target.name}: file đang mở trong Word hoặc bị khoá. "
+            f"Đóng file rồi chạy lại."
+        ) from exc
 
 
 def recover_partials(root: Path, recursive: bool = True) -> list[Path]:
@@ -297,38 +334,11 @@ def run(
         emit(Event(kind="log", message=warning, level="warn"))
 
     temp_dir = Path(tempfile.mkdtemp(prefix="videoocr_"))
-    model_dir = resolve_model_dir(settings.model_dir)
-    transcriber = Transcriber(
-        model_name=settings.model,
-        device=settings.device,
-        compute_type=settings.compute_type,
-        batch_size=settings.batch_size,
-        beam_size=settings.beam_size,
-        vad_filter=settings.vad_filter,
-        model_dir=model_dir,
-    )
-
-    if not transcriber.supports_language(settings.language):
+    try:
+        transcriber = _load_transcriber(settings, emit)
+    except BaseException:
         shutil.rmtree(temp_dir, ignore_errors=True)
-        raise TranscriptionError(
-            f"Model '{settings.model}' chỉ hiểu tiếng Anh. "
-            f"Hãy chọn 'large-v3' cho tiếng Trung."
-        )
-
-    device_label = f"{transcriber.device} / {transcriber.compute_type}"
-    # Chỉ nhắc tên card khi thật sự chạy trên nó.
-    card = gpu.gpu_name() if transcriber.device == "cuda" else None
-    emit(Event(
-        kind="log",
-        message=(
-            f"Đang nạp model {settings.model} ({device_label})"
-            + (f" trên {card}" if card else "")
-            + ". Lần đầu sẽ mất vài phút để tải model về."
-        ),
-    ))
-    emit(Event(kind="log", message=f"Model lưu tại: {model_dir}"))
-    transcriber.load()
-    emit(Event(kind="log", message="Đã nạp xong model.", level="success"))
+        raise
 
     prompt = _prompt_for(settings)
     translator = _make_translator(settings, emit)
@@ -392,6 +402,42 @@ def run(
         f"lỗi {len(summary.failed)}. Tổng thời gian {_elapsed(started)}."
     )))
     return summary
+
+
+def _load_transcriber(settings: Settings, emit: Emit) -> Transcriber:
+    """Dựng và nạp model Whisper, báo lên nhật ký đang chạy trên thiết bị nào."""
+    model_dir = resolve_model_dir(settings.model_dir)
+    transcriber = Transcriber(
+        model_name=settings.model,
+        device=settings.device,
+        compute_type=settings.compute_type,
+        batch_size=settings.batch_size,
+        beam_size=settings.beam_size,
+        vad_filter=settings.vad_filter,
+        model_dir=model_dir,
+    )
+
+    if not transcriber.supports_language(settings.language):
+        raise TranscriptionError(
+            f"Model '{settings.model}' chỉ hiểu tiếng Anh. "
+            f"Hãy chọn 'large-v3' cho ngôn ngữ này."
+        )
+
+    device_label = f"{transcriber.device} / {transcriber.compute_type}"
+    # Chỉ nhắc tên card khi thật sự chạy trên nó.
+    card = gpu.gpu_name() if transcriber.device == "cuda" else None
+    emit(Event(
+        kind="log",
+        message=(
+            f"Đang nạp model {settings.model} ({device_label})"
+            + (f" trên {card}" if card else "")
+            + ". Lần đầu sẽ mất vài phút để tải model về."
+        ),
+    ))
+    emit(Event(kind="log", message=f"Model lưu tại: {model_dir}"))
+    transcriber.load()
+    emit(Event(kind="log", message="Đã nạp xong model.", level="success"))
+    return transcriber
 
 
 def translate_existing(
@@ -587,3 +633,241 @@ def _promote(stt: Path, srt: Path, cues: list[Cue]) -> None:
         # Đổi tên hỏng thì ghi lại nội dung, miễn sao có file cuối cùng.
         _write_srt(cues, srt)
         stt.unlink(missing_ok=True)
+
+
+# ===== Chế độ văn bản: video -> .txt -> AI biên tập -> .docx ================
+
+def _make_editor(settings: Settings, emit: Emit) -> DocumentEditor:
+    """Bộ biên tập dùng chung key và model Gemini với phần dịch phụ đề."""
+    client = GeminiClient(keys=settings.gemini_keys, model=settings.gemini_model)
+    emit(Event(kind="log", mode="docx", message=(
+        f"AI biên tập bằng {client.model}, {len(client.pool)} API key."
+    )))
+    return DocumentEditor(client, notes=settings.doc_notes)
+
+
+def _doc_lines(cues: list[Cue]) -> list[str]:
+    lines = transcript.cues_to_lines(cues)
+    if not lines:
+        raise RuntimeError("Không nhận ra câu nói nào (video có thể không có tiếng nói).")
+    return lines
+
+
+def _make_document(
+    job: DocJob,
+    lines: list[str],
+    editor: DocumentEditor,
+    settings: Settings,
+    emit: Emit,
+    cancel: threading.Event,
+    index: int,
+    start: float,
+) -> int:
+    """Biên tập bản chép lời, tóm tắt, rồi ghi .docx. Trả về số đoạn văn.
+
+    ``start`` là phần tiến độ của file đã dùng cho bước nhận dạng; phần còn lại
+    chia cho biên tập và tóm tắt.
+    """
+    def log(message: str, level: str) -> None:
+        emit(Event(kind="log", message=message, level=level, mode="docx"))
+
+    def progress(fraction: float) -> None:
+        emit(Event(kind="file_progress", index=index, path=job.video, mode="docx",
+                   progress=start + (1 - start) * min(fraction, 1.0)))
+
+    def stage(name: str, message: str) -> None:
+        emit(Event(kind="stage", stage=name, index=index, path=job.video,
+                   mode="docx", message=message))
+
+    stage("edit", f"AI đang biên tập {len(lines)} câu…")
+    paragraphs = editor.edit(
+        lines, log=log, should_cancel=cancel.is_set,
+        on_progress=lambda done, total: progress(0.8 * done / total))
+    if cancel.is_set():
+        raise Cancelled()
+    if not paragraphs:
+        raise TranslationError("AI không trả về đoạn văn nào.")
+
+    summary: DocSummary | None = None
+    if settings.doc_summary:
+        stage("summary", "Đang tóm tắt ý chính…")
+        summary = editor.summarize(paragraphs, log=log)
+    progress(0.95)
+
+    stage("docx", f"Đang ghi {job.docx.name}…")
+    title = (summary.title if summary and summary.title
+             else title_from_filename(job.video))
+    duration = audio_mod.probe_duration(job.video)
+    info = DocInfo(
+        title=title,
+        source=job.video.name,
+        duration=format_duration(duration) if duration > 0 else "",
+        model=editor.client.model,
+    )
+    _write_binary(render_docx(info, paragraphs, summary), job.docx)
+    progress(1.0)
+    return len(paragraphs)
+
+
+def run_documents(
+    settings: Settings,
+    emit: Emit = _noop,
+    cancel: threading.Event | None = None,
+    from_text: bool = False,
+) -> Summary:
+    """Chép lời cả thư mục ra .txt, nhờ AI biên tập rồi xuất .docx.
+
+    ``from_text=True``: không nhận dạng gì cả, chỉ biên tập lại từ các file
+    .txt đã có - kể cả video đã có .docx. Dùng khi bạn sửa tay file .txt, đổi
+    ghi chú thuật ngữ, hoặc muốn AI làm lại.
+    """
+    cancel = cancel or threading.Event()
+    summary = Summary()
+    started = time.monotonic()
+    # Ngôn ngữ của chế độ văn bản tách riêng với phụ đề: mặc định là tiếng Việt.
+    settings = replace(settings, language=settings.doc_language)
+
+    root = Path(settings.input_dir).expanduser()
+    if not root.is_dir():
+        raise NotADirectoryError(f"Không tìm thấy thư mục: {root}")
+
+    videos = find_videos(root, recursive=settings.recursive)
+    if from_text:
+        todo = [DocJob(video=v, txt=txt_path_for(v), docx=docx_path_for(v),
+                       needs_transcribe=False)
+                for v in videos if has_subtitle(txt_path_for(v))]
+        skipped: list[Path] = []
+        scan_message = f"{len(todo)} bản chép lời .txt sẽ được biên tập lại."
+    else:
+        todo, skipped = plan_documents(videos, overwrite=settings.overwrite)
+        scan_message = (f"Tìm thấy {len(videos)} video: {len(todo)} cần làm, "
+                        f"{len(skipped)} bỏ qua vì đã có .docx.")
+    summary.skipped.extend(skipped)
+    emit(Event(kind="scan", total=len(todo), mode="docx", stage="scan",
+               message=scan_message))
+
+    if not todo:
+        emit(Event(kind="finished", level="info", mode="docx", message=(
+            "Không có file .txt nào để biên tập. Chạy Tạo tài liệu trước."
+            if from_text else "Không có video nào cần làm.")))
+        return summary
+
+    try:
+        editor = _make_editor(settings, emit)
+    except TranslationError as exc:
+        emit(Event(kind="finished", level="error", mode="docx",
+                   message=f"Không biên tập được: {exc} Nhập API key ở trang Gemini."))
+        return summary
+
+    need_model = any(job.needs_transcribe for job in todo)
+    transcriber: Transcriber | None = None
+    temp_dir = Path(tempfile.mkdtemp(prefix="videoocr_"))
+    extractor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="extract")
+    pending: dict[int, Future] = {}
+
+    def schedule(index: int) -> None:
+        # Chỉ tách audio cho video thật sự phải nhận dạng.
+        if 0 <= index < len(todo) and index not in pending and todo[index].needs_transcribe:
+            wav = temp_dir / f"{index:05d}.wav"
+            pending[index] = extractor.submit(audio_mod.extract_audio, todo[index].video, wav)
+
+    try:
+        if need_model:
+            warning = gpu.check_driver()
+            if warning:
+                emit(Event(kind="log", message=warning, level="warn"))
+            transcriber = _load_transcriber(settings, emit)
+
+        schedule(0)
+        for index, job in enumerate(todo):
+            if cancel.is_set():
+                summary.cancelled = True
+                break
+            schedule(index + 1)
+            number = index + 1
+            emit(Event(kind="file_start", index=number, total=len(todo), path=job.video,
+                       message=job.video.name, mode="docx",
+                       stage="transcribe" if job.needs_transcribe else "edit"))
+            file_started = time.monotonic()
+
+            try:
+                if job.needs_transcribe:
+                    assert transcriber is not None
+                    scaled = _scaled_progress(emit, 0.6)
+                    cues, _ = _transcribe_one(job, index, pending, transcriber,
+                                              settings, None, scaled, cancel)
+                    lines = _doc_lines(cues)
+                    emit(Event(kind="stage", stage="txt", index=number, path=job.video,
+                               mode="docx", message=f"Ghi {job.txt.name}"))
+                    _write_text(transcript.render_txt(lines), job.txt,
+                                transcript.TXT_ENCODING)
+                    start = 0.6
+                else:
+                    lines = transcript.read_txt(job.txt)
+                    if not lines:
+                        raise RuntimeError(f"{job.txt.name} trống.")
+                    start = 0.0
+            except Cancelled:
+                summary.cancelled = True
+                break
+            except OutOfMemoryError:
+                raise
+            except Exception as exc:
+                summary.failed.append((job.video, str(exc)))
+                emit(Event(kind="file_done", index=number, total=len(todo), path=job.video,
+                           level="error", mode="docx", stage="transcribe",
+                           message=f"Lỗi: {exc}"))
+                continue
+
+            try:
+                count = _make_document(job, lines, editor, settings, emit, cancel,
+                                       number, start)
+            except Cancelled:
+                summary.cancelled = True
+                break
+            except Exception as exc:
+                # Bản chép lời vẫn còn trong .txt; chạy lại là biên tập tiếp,
+                # không phải nhận dạng lại.
+                summary.failed.append((job.video, str(exc)))
+                emit(Event(kind="file_done", index=number, total=len(todo), path=job.video,
+                           level="error", mode="docx", stage="edit", cues=len(lines),
+                           translated="failed",
+                           message=f"{job.txt.name} đã có, nhưng chưa tạo được "
+                                   f"{job.docx.name}: {exc}"))
+                continue
+
+            summary.done.append(job.video)
+            emit(Event(kind="file_done", index=number, total=len(todo), path=job.video,
+                       level="success", mode="docx", stage="docx", cues=count,
+                       translated="done", message=(
+                           f"{job.docx.name} - {len(lines)} câu thành {count} đoạn · "
+                           f"{_elapsed(file_started)}")))
+    finally:
+        for future in pending.values():
+            future.cancel()
+        extractor.shutdown(wait=False, cancel_futures=True)
+        if transcriber is not None:
+            transcriber.unload()
+        shutil.rmtree(temp_dir, ignore_errors=True)
+
+    report = editor.report
+    if report.retried or report.kept_raw:
+        emit(Event(kind="log", level="warn", mode="docx", message=(
+            f"AI phải làm lại {report.retried} phần; {report.kept_raw} phần giữ nguyên "
+            f"bản chép lời vì AI sửa quá tay.")))
+    emit(Event(kind="log", mode="docx", message=f"Tình trạng key: {editor.client.key_report()}"))
+    emit(Event(kind="finished", level=_outcome_level(summary), mode="docx", message=(
+        f"{'Đã dừng' if summary.cancelled else 'Hoàn tất'}. "
+        f"Xong {len(summary.done)}, bỏ qua {len(summary.skipped)}, "
+        f"lỗi {len(summary.failed)}. Tổng thời gian {_elapsed(started)}."
+    )))
+    return summary
+
+
+def _scaled_progress(emit: Emit, share: float) -> Emit:
+    """Thu tiến độ nhận dạng (0..1) về phần ``share`` đầu của cả file."""
+    def scaled(event: Event) -> None:
+        if event.kind == "file_progress":
+            event = replace(event, progress=event.progress * share, mode="docx")
+        emit(event)
+    return scaled

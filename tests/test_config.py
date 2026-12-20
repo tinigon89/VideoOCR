@@ -99,3 +99,16 @@ class TestSettingsRoundTrip:
     def test_save_survives_unwritable_path(self, tmp_path):
         # Không ghi được cấu hình thì cũng không được làm hỏng cả lần chạy.
         Settings().save(Path(tmp_path / "khong-ton-tai") / "a" / "b" / "\0bad.json")
+
+
+class TestDocumentDefaults:
+    def test_documents_default_to_vietnamese_with_summary(self):
+        settings = Settings()
+        assert settings.doc_language == "vi"
+        assert settings.doc_summary is True
+        assert settings.mode == "srt"
+
+    def test_old_settings_with_panel_flags_still_load(self, tmp_path):
+        path = tmp_path / "settings.json"
+        path.write_text('{"panel_options_open": false, "language": "en"}', encoding="utf-8")
+        assert Settings.load(path).language == "en"

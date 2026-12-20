@@ -46,6 +46,17 @@ def build_parser() -> argparse.ArgumentParser:
     group.add_argument("--translate-batch", type=int, metavar="N",
                        help="Số dòng gửi mỗi lượt gọi API (mặc định 200)")
 
+    group = parser.add_argument_group("Văn bản: chép lời, AI biên tập, xuất .docx")
+    group.add_argument("--docx", action="store_true",
+                       help="Chép lời ra phim.txt, nhờ Gemini sửa chính tả và chia đoạn, "
+                            "xuất phim.docx có trang tóm tắt")
+    group.add_argument("--docx-from-txt", action="store_true",
+                       help="Không nhận dạng lại, chỉ biên tập lại từ các file .txt đã có")
+    group.add_argument("--doc-language", metavar="CODE",
+                       help="Ngôn ngữ nói cho chế độ văn bản (mặc định vi)")
+    group.add_argument("--no-summary", action="store_true",
+                       help="Không thêm trang tóm tắt ý chính")
+
     return parser
 
 
@@ -82,6 +93,10 @@ def settings_from_args(args: argparse.Namespace) -> Settings:
         settings.translate_batch_size = args.translate_batch
     if args.translate or args.translate_only:
         settings.translate_enabled = True
+    if args.doc_language:
+        settings.doc_language = args.doc_language
+    if args.no_summary:
+        settings.doc_summary = False
 
     if args.no_recursive:
         settings.recursive = False
@@ -124,7 +139,14 @@ def main(argv: list[str] | None = None) -> int:
     settings = settings_from_args(args)
     settings.save()
 
-    action = pipeline.translate_existing if args.translate_only else pipeline.run
+    if args.docx or args.docx_from_txt:
+        def action(settings, emit, cancel):
+            return pipeline.run_documents(settings, emit=emit, cancel=cancel,
+                                          from_text=args.docx_from_txt)
+    elif args.translate_only:
+        action = pipeline.translate_existing
+    else:
+        action = pipeline.run
     try:
         summary = action(settings, emit=_report, cancel=threading.Event())
     except KeyboardInterrupt:

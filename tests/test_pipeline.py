@@ -478,3 +478,133 @@ class TestFormatDuration:
 
     def test_negative_clamped(self):
         assert pipeline.format_duration(-5) == "0 giây"
+
+
+# ===== Chế độ văn bản ======================================================
+
+class FakeEditor:
+    """Đóng thế DocumentEditor: mỗi câu thành một đoạn, tóm tắt cố định."""
+
+    def __init__(self, fail: bool = False):
+        self.fail = fail
+        self.seen: list[list[str]] = []
+        self.client = type("Client", (), {"model": "gemini-gia",
+                                          "key_report": lambda self: "ok"})()
+        from videoocr.editor import EditReport
+        self.report = EditReport()
+
+    def edit(self, lines, log=None, on_progress=None, should_cancel=None):
+        self.seen.append(list(lines))
+        if self.fail:
+            raise pipeline.TranslationError("Gemini hỏng")
+        if on_progress:
+            on_progress(1, 1)
+        return [f"Đoạn: {line}" for line in lines]
+
+    def summarize(self, paragraphs, log=None):
+        from videoocr.editor import DocSummary
+        return DocSummary(title="Tiêu đề thử", overview="Tổng quan.", points=["Ý một."])
+
+
+@pytest.fixture
+def stub_editor(monkeypatch):
+    made = {"fail": False}
+
+    def make(settings, emit):
+        made["instance"] = FakeEditor(fail=made["fail"])
+        return made["instance"]
+
+    monkeypatch.setattr(pipeline, "_make_editor", make)
+    return made
+
+
+def doc_settings(folder, **overrides):
+    return make_settings(folder, gemini_keys=["k1"], doc_language="vi", **overrides)
+
+
+class TestDocuments:
+    def test_writes_txt_and_docx_per_video(self, stub_environment, stub_editor, folder):
+        summary = pipeline.run_documents(doc_settings(folder))
+        assert len(summary.done) == 2
+        for name in ("phim1", "phim2"):
+            assert (folder / f"{name}.txt").read_text(encoding="utf-8-sig").strip()
+            assert (folder / f"{name}.docx").stat().st_size > 0
+        assert not list(folder.glob("*.part"))
+
+    def test_uses_document_language_not_subtitle_language(self, stub_environment,
+                                                          stub_editor, folder):
+        seen = {}
+        original = FakeTranscriber.transcribe
+
+        def spy(self, wav, language=None, initial_prompt=None, on_progress=None):
+            seen["language"], seen["prompt"] = language, initial_prompt
+            return original(self, wav, language, initial_prompt, on_progress)
+
+        FakeTranscriber.transcribe = spy
+        try:
+            pipeline.run_documents(doc_settings(folder, language="zh"))
+        finally:
+            FakeTranscriber.transcribe = original
+        # Câu mồi làm Whisper đọc lặp và đè lên lời thật, nên không dùng.
+        assert seen == {"language": "vi", "prompt": None}
+
+    def test_docx_contains_edited_text_and_summary(self, stub_environment, stub_editor, folder):
+        import io
+        from docx import Document
+
+        pipeline.run_documents(doc_settings(folder))
+        document = Document(io.BytesIO((folder / "phim1.docx").read_bytes()))
+        text = [p.text for p in document.paragraphs]
+        assert text[0] == "Tiêu đề thử"
+        assert any(t.startswith("Đoạn: ") for t in text)
+        assert "Tóm tắt ý chính" in text
+
+    def test_existing_txt_is_not_transcribed_again(self, stub_environment, stub_editor, folder):
+        for name in ("phim1", "phim2"):
+            (folder / f"{name}.txt").write_text("Câu có sẵn.\n", encoding="utf-8-sig")
+        pipeline.run_documents(doc_settings(folder))
+        assert "instance" not in stub_environment     # không nạp model Whisper
+        assert stub_editor["instance"].seen == [["Câu có sẵn."], ["Câu có sẵn."]]
+
+    def test_skips_videos_with_docx(self, stub_environment, stub_editor, folder):
+        (folder / "phim1.docx").write_bytes(b"x")
+        summary = pipeline.run_documents(doc_settings(folder))
+        assert [p.name for p in summary.skipped] == ["phim1.mp4"]
+        assert [p.name for p in summary.done] == ["phim2.mp4"]
+
+    def test_ai_failure_keeps_txt_and_writes_no_docx(self, stub_environment, stub_editor,
+                                                     folder):
+        stub_editor["fail"] = True
+        events = []
+        summary = pipeline.run_documents(doc_settings(folder), emit=events.append)
+        assert len(summary.failed) == 2
+        assert (folder / "phim1.txt").exists()
+        assert not (folder / "phim1.docx").exists()
+        done = [e for e in events if e.kind == "file_done"]
+        assert all(e.translated == "failed" and e.mode == "docx" for e in done)
+
+    def test_from_text_redoes_existing_docx(self, stub_environment, stub_editor, folder):
+        (folder / "phim1.txt").write_text("Câu đã sửa tay.\n", encoding="utf-8-sig")
+        (folder / "phim1.docx").write_bytes(b"cu")
+        summary = pipeline.run_documents(doc_settings(folder), from_text=True)
+        assert [p.name for p in summary.done] == ["phim1.mp4"]
+        assert (folder / "phim1.docx").read_bytes() != b"cu"
+        assert not (folder / "phim2.docx").exists()
+
+    def test_missing_keys_stops_cleanly(self, stub_environment, folder):
+        events = []
+        summary = pipeline.run_documents(make_settings(folder, gemini_keys=[]),
+                                         emit=events.append)
+        assert not summary.done
+        assert events[-1].kind == "finished" and events[-1].level == "error"
+
+    def test_emits_stage_events_in_order(self, stub_environment, stub_editor, folder):
+        events = []
+        pipeline.run_documents(doc_settings(folder), emit=events.append)
+        stages = [e.stage for e in events if e.kind == "stage" and e.path.name == "phim1.mp4"]
+        assert stages == ["txt", "edit", "summary", "docx"]
+
+    def test_no_summary_skips_summary_stage(self, stub_environment, stub_editor, folder):
+        events = []
+        pipeline.run_documents(doc_settings(folder, doc_summary=False), emit=events.append)
+        assert "summary" not in {e.stage for e in events if e.kind == "stage"}

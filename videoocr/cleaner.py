@@ -31,6 +31,13 @@ JUNK_PHRASES = [
     "本字幕由",
     "中文字幕志愿者",
     "翻译по",
+    # Câu rác tiếng Việt: Whisper học thuộc lời kêu gọi đăng ký kênh và hay
+    # chèn nó vào chỗ nhạc nền, có khi đè luôn lên lời nói thật.
+    "hãy subscribe cho kênh ghiền mì gõ",
+    "để không bỏ lỡ những video hấp dẫn",
+    "ghiền mì gõ",
+    "hãy đăng ký kênh để ủng hộ",
+    "cảm ơn các bạn đã theo dõi và hẹn gặp lại",
 ]
 
 # Câu rác chỉ tính khi nó chiếm gần trọn khối phụ đề, tránh cắt nhầm nội dung

@@ -317,36 +317,29 @@ class TranslationStats:
     notes: list[str] = field(default_factory=list)
 
 
-class GeminiTranslator:
-    def __init__(
-        self,
-        keys: list[str],
-        model: str = DEFAULT_MODEL,
-        batch_size: int = DEFAULT_BATCH,
-        target_language: str = "tiếng Việt",
-        instructions: str = "",
-    ) -> None:
+class GeminiClient:
+    """Phần gọi Gemini dùng chung: xoay vòng key, nghỉ key bị giới hạn,
+    và bắt model trả JSON theo schema. Dịch phụ đề và biên tập văn bản chỉ
+    khác nhau ở lời nhắc và schema."""
+
+    def __init__(self, keys: list[str], model: str = DEFAULT_MODEL) -> None:
         self.pool = KeyPool(keys)
         self.model = (model or DEFAULT_MODEL).strip()
-        self.batch_size = max(1, batch_size)
-        self.target_language = target_language
-        self.instructions = (instructions or "").strip()
         self.stats = TranslationStats()
 
         if not len(self.pool):
             raise TranslationError("Chưa nhập API key nào cho Gemini.")
 
-    # ----- gọi API --------------------------------------------------------
-
-    def _call(self, prompt: str, log: Callable[[str, str], None]) -> str:
+    def _call(self, prompt: str, log: Callable[[str, str], None],
+              schema: dict | None = None, temperature: float = 0.2) -> str:
         """Gửi một yêu cầu, tự đổi key khi gặp giới hạn hoặc key hỏng."""
         url = f"{API_ROOT}/models/{self.model}:generateContent"
         body = {
             "contents": [{"parts": [{"text": prompt}]}],
             "generationConfig": {
                 "responseMimeType": "application/json",
-                "responseSchema": RESPONSE_SCHEMA,
-                "temperature": 0.2,
+                "responseSchema": schema or RESPONSE_SCHEMA,
+                "temperature": temperature,
             },
         }
 
@@ -399,6 +392,33 @@ class GeminiTranslator:
                 log("Yêu cầu quá thời gian chờ, thử lại.", "warn")
 
         raise TranslationError(f"Thử nhiều lần vẫn hỏng. Lỗi cuối: {last_error}")
+
+    def key_report(self) -> str:
+        """Tóm tắt tình trạng từng key để ghi vào nhật ký."""
+        parts = []
+        for state in self.pool.states:
+            if state.dead:
+                parts.append(f"{state.label}: hỏng")
+            elif state.note:
+                parts.append(f"{state.label}: {state.uses} lượt, {state.note}")
+            else:
+                parts.append(f"{state.label}: {state.uses} lượt")
+        return " | ".join(parts)
+
+
+class GeminiTranslator(GeminiClient):
+    def __init__(
+        self,
+        keys: list[str],
+        model: str = DEFAULT_MODEL,
+        batch_size: int = DEFAULT_BATCH,
+        target_language: str = "tiếng Việt",
+        instructions: str = "",
+    ) -> None:
+        super().__init__(keys, model)
+        self.batch_size = max(1, batch_size)
+        self.target_language = target_language
+        self.instructions = (instructions or "").strip()
 
     # ----- dịch -----------------------------------------------------------
 
@@ -517,15 +537,3 @@ class GeminiTranslator:
                 on_progress(done, total)
 
         return output
-
-    def key_report(self) -> str:
-        """Tóm tắt tình trạng từng key để ghi vào nhật ký."""
-        parts = []
-        for state in self.pool.states:
-            if state.dead:
-                parts.append(f"{state.label}: hỏng")
-            elif state.note:
-                parts.append(f"{state.label}: {state.uses} lượt, {state.note}")
-            else:
-                parts.append(f"{state.label}: {state.uses} lượt")
-        return " | ".join(parts)

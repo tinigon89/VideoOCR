@@ -91,6 +91,16 @@ STT_SUFFIX = ".stt"
 
 DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
 
+# Chế độ văn bản: phim.mp4 -> phim.txt (bản chép lời thô) -> phim.docx (đã biên tập).
+TXT_SUFFIX = ".txt"
+DOCX_SUFFIX = ".docx"
+
+# Hai việc app làm được với một thư mục video.
+MODES: list[tuple[str, str]] = [
+    ("srt", "Phụ đề"),
+    ("docx", "Văn bản"),
+]
+
 # Gợi ý sẵn cho ô hướng dẫn dịch. Xưng hô là chỗ máy dịch hay sai nhất khi
 # chuyển sang tiếng Việt, vì tiếng Trung và tiếng Anh không phân biệt vai vế.
 PROMPT_PRESETS: list[tuple[str, str]] = [
@@ -172,12 +182,18 @@ class Settings:
     # Giữ lại bản nguyên ngữ .stt sau khi đã dịch xong.
     keep_stt: bool = False
 
-    # Trạng thái gập/mở của các khung, để màn hình thấp còn chỗ cho bảng danh sách.
+    # Chế độ văn bản: chép lời ra .txt, nhờ Gemini biên tập rồi xuất .docx.
+    doc_language: str | None = "vi"
+    doc_summary: bool = True          # thêm trang tóm tắt ý chính ở cuối
+    # Ghi chú cho người biên tập: tên riêng, thuật ngữ hay bị nhận dạng sai...
+    doc_notes: str = ""
+
+    # Chế độ đang mở trên giao diện: "srt" hoặc "docx".
+    mode: str = "srt"
+
     # Tăng mỗi khi đổi giá trị mặc định cần chuyển đổi cấu hình cũ.
     settings_version: int = 2
 
-    panel_options_open: bool = True
-    panel_translate_open: bool = True
     hide_keys: bool = True
 
     def save(self, path: Path | None = None) -> None:

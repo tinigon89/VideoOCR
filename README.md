@@ -1,11 +1,14 @@
 # VideoOCR
 
-Quét cả thư mục video, nhận dạng giọng nói trong audio và xuất ra file phụ đề `.srt`
-nằm cạnh từng video. Phần nhận dạng chạy hoàn toàn trên máy, không gửi gì lên mạng
-và không tốn phí.
+Quét cả thư mục video, nhận dạng giọng nói trong audio rồi làm một trong hai việc:
 
-Tối ưu sẵn cho tiếng Trung phổ thông (普通话) và tiếng Anh. Có thêm phần dịch sang
-tiếng Việt bằng Google Gemini — phần này thì có gọi ra mạng, và chỉ chạy khi bạn bật.
+- **Phụ đề** — xuất file `.srt` nằm cạnh từng video, có thể dịch sang tiếng Việt.
+- **Văn bản** — chép lời ra `.txt`, nhờ AI sửa chính tả và chia đoạn, rồi xuất một
+  file Word `.docx` trình bày sẵn, có trang tóm tắt ý chính ở cuối.
+
+Phần nhận dạng chạy hoàn toàn trên máy, không gửi gì lên mạng và không tốn phí.
+Phần dịch và biên tập dùng Google Gemini nên có gọi ra mạng, và chỉ chạy khi bạn
+dùng tới.
 
 ---
 
@@ -30,7 +33,14 @@ trên máy đó.
 
 ## Sử dụng
 
-Chạy **`run.bat`** để mở cửa sổ. Chọn thư mục chứa video, bấm **Bắt đầu**.
+Chạy **`run.bat`** để mở cửa sổ.
+
+Thanh bên trái chọn chế độ **Phụ đề** hoặc **Văn bản**. Ngay dưới là **Quy trình**,
+tức các bước của chế độ đang chọn; lúc chạy, bước đang làm sáng lên, bước xong có
+dấu tích. Cuối thanh bên là hai trang cài đặt: **Nhận dạng giọng nói** (model,
+card đồ hoạ) và **Gemini AI** (API key, lời dặn cho AI).
+
+Chọn thư mục chứa video rồi bấm **Tạo phụ đề** hoặc **Tạo tài liệu** ở thẻ Tiến độ.
 
 Lần chạy đầu tiên còn phải tải model Whisper về (`large-v3` khoảng 3 GB), lưu vào
 cache của máy nên những lần sau vào thẳng luôn.
@@ -50,7 +60,7 @@ Ngay khi chọn thư mục, app quét và liệt kê từng video kèm **dung l�
 trạng phụ đề**. Dòng tổng phía trên cho biết số video, tổng dung lượng, bao nhiêu
 file đã có SRT và bao nhiêu còn thiếu.
 
-Tích **"Chỉ hiện file chưa có SRT"** để ẩn bớt những file đã xong — tiện khi thư
+Tích **"Chỉ hiện video chưa xong"** để ẩn bớt những file đã xong — tiện khi thư
 mục có hàng trăm video làm dở.
 
 Chấm màu đầu mỗi dòng là tình trạng chung: xám là chưa làm, vàng là đã nhận dạng
@@ -79,28 +89,28 @@ thực trong lúc chạy:
 
 Nút **Quét lại** làm mới danh sách nếu bạn vừa thêm hay xoá file bên ngoài.
 
-### Màn hình nhỏ
+### Bố cục
 
-Hai khung *Tuỳ chọn nhận dạng* và *Dịch tiếng Việt* **gập lại được** — bấm vào tiêu
-đề để đóng/mở, app nhớ trạng thái cho lần sau. Ranh giới giữa bảng danh sách và
-nhật ký **kéo được bằng chuột**.
+Mỗi chế độ chỉ có một thẻ tuỳ chọn ngắn phía trên bảng: ngôn ngữ nói và vài ô
+tích. Những thứ ít khi đổi nằm ở trang cài đặt riêng, nên trang chính không phải
+gập mở khung nào cho vừa màn hình. Ranh giới giữa bảng danh sách và nhật ký
+**kéo được bằng chuột**.
 
-Nếu cửa sổ quá thấp để chứa hết, app tự gập bớt khung để bảng danh sách luôn có chỗ
-và nút Bắt đầu không bị đẩy ra ngoài. Nó chỉ gập chứ không bao giờ tự mở, và không
-ghi đè lựa chọn bạn đã lưu.
+Hai chế độ có ngôn ngữ riêng: phụ đề mặc định tiếng Trung, văn bản mặc định
+tiếng Việt. Đổi chế độ thì bảng đổi luôn hai cột trạng thái cho đúng việc.
 
 ### Các tuỳ chọn
 
 | Mục | Ý nghĩa |
 |---|---|
-| **Ngôn ngữ** | Ngôn ngữ nói trong video. Chọn cố định chính xác hơn để máy tự đoán. |
-| **Model** | `large-v3` chính xác nhất. `medium`/`small` nhanh hơn nhưng kém hơn rõ rệt với tiếng Trung. `distil-large-v3` nhanh gấp đôi nhưng **chỉ hiểu tiếng Anh**. Ngay dưới có dòng gợi ý model hợp với ngôn ngữ đang chọn, chuyển màu cam khi bạn chọn model không phù hợp. |
-| **Kiểu chữ Trung** | Ép kết quả về giản thể hoặc phồn thể. Whisper trả về lẫn lộn cả hai nên bước này khá cần. |
+| **Ngôn ngữ nói** | Nằm ở thẻ tuỳ chọn của từng chế độ, mỗi chế độ nhớ riêng. Chọn cố định chính xác hơn để máy tự đoán. |
+| **Model** | `large-v3` chính xác nhất. `medium`/`small` nhanh hơn nhưng kém hơn rõ rệt với tiếng Trung. `distil-large-v3` nhanh gấp đôi nhưng **chỉ hiểu tiếng Anh**. Dưới ô ngôn ngữ có dòng gợi ý model hợp với ngôn ngữ đang chọn, chuyển màu cam khi bạn chọn model không phù hợp. |
+| **Chữ Trung** | Ép kết quả về giản thể hoặc phồn thể. Whisper trả về lẫn lộn cả hai nên bước này khá cần. |
 | **Compute type** | `float16` cho GPU. Nếu báo hết VRAM thì đổi sang `int8_float16`. |
 | **Batch size** | Càng lớn càng nhanh nhưng càng tốn VRAM. 8 là vừa cho card 11 GB. |
 | **Lọc khoảng lặng (VAD)** | Bỏ qua đoạn không có tiếng nói. Nên để bật. |
 | **Lọc câu rác** | Xoá những câu quảng cáo Whisper hay bịa ra ở đoạn im lặng. Nên để bật. |
-| **Ghi đè file .srt đã có** | Mặc định tắt, tức là video nào đã có phụ đề thì bỏ qua. Nhờ vậy chạy lại giữa chừng không phải làm lại từ đầu. |
+| **Làm lại cả video đã xong** | Mặc định tắt, tức là video nào đã có phụ đề (hoặc .docx ở chế độ văn bản) thì bỏ qua. Nhờ vậy chạy lại giữa chừng không phải làm lại từ đầu. |
 | **Thư mục model** | Nơi tải và lưu model. Để trống là dùng `models\` cạnh app. |
 
 ### Model lưu ở đâu
@@ -119,7 +129,7 @@ C:\Users\<tên>\.cache\huggingface\hub
 
 ## Dịch sang tiếng Việt bằng Gemini
 
-Tích **"Dịch tự động sau khi nhận dạng xong"**, dán API key rồi chạy như bình thường.
+Ở chế độ Phụ đề, tích **"Dịch sang tiếng Việt"**, dán API key ở trang Gemini AI rồi chạy như bình thường.
 
 Kết quả cuối cùng là **một file `.srt` tiếng Việt duy nhất**:
 
@@ -130,9 +140,9 @@ EP01.srt        <- tiếng Việt, đây là file trình phát sẽ dùng
 
 Nếu dịch hỏng giữa chừng, bản nguyên ngữ `EP01.stt` vẫn nằm đó. Chạy lại là app
 dịch tiếp từ đó, **không nhận dạng lại từ đầu** — bước tốn thời gian nhất được
-giữ nguyên. Bấm **"Dịch bản .stt đã có"** nếu chỉ muốn làm lại riêng phần dịch.
+giữ nguyên. Bấm **"Dịch các .stt đã có"** nếu chỉ muốn làm lại riêng phần dịch.
 
-Tích **"Giữ lại bản nguyên ngữ .stt"** nếu bạn muốn đối chiếu với bản gốc.
+Tích **"Giữ bản nguyên ngữ .stt"** nếu bạn muốn đối chiếu với bản gốc.
 
 ### Lấy API key
 
@@ -197,6 +207,68 @@ nếu máy dùng chung với người khác thì bạn nên cân nhắc.
 Nhật ký chỉ hiện 4 ký tự cuối của key (`key #1 (...aB3k)`), không bao giờ ghi cả key
 ra màn hình.
 
+## Văn bản: chép lời thành tài liệu Word
+
+Chọn **Văn bản** ở thanh bên, dán API key Gemini ở trang **Gemini AI**, rồi bấm
+**Tạo tài liệu**. Mỗi video ra hai file nằm cạnh nó:
+
+```
+bai-giang.mp4
+bai-giang.txt     <- bản chép lời thô, mỗi dòng một câu, đúng như máy nghe được
+bai-giang.docx    <- bản đã biên tập, trình bày sẵn để đọc và in
+```
+
+Bảng danh sách có hai cột **Bản thô .txt** và **Tài liệu .docx**. Chấm vàng là đã
+có `.txt`, chỉ còn chờ bước AI.
+
+### AI làm gì và không làm gì
+
+AI chỉ **sửa chính tả, dấu thanh, từ nghe nhầm, thêm dấu câu và chia đoạn**. Nó
+không được thêm ý, không tóm lược, không viết lại theo giọng khác.
+
+Lời dặn thôi thì chưa đủ, vì model ngôn ngữ rất hay "làm đẹp" quá tay. Nên mỗi
+phần AI trả về đều được **máy đo lại so với bản gốc**: so từng chữ sau khi bỏ dấu
+(để sửa dấu thanh không bị tính là thêm chữ). Nếu AI thêm quá 15% chữ mới hoặc bỏ
+quá 20% chữ gốc, app gửi lại một lần với lời dặn gắt hơn. Vẫn hỏng thì phần đó
+**giữ nguyên bản chép lời**, và nhật ký ghi rõ. Thà đọc hơi thô còn hơn đọc phải
+câu AI bịa.
+
+Trên video mẫu 6 phút 45 giây, bản biên tập chỉ lệch khoảng 1% số chữ so với bản
+gốc. Các lỗi kiểu "xin lễ" được sửa thành "sính lễ", "trả chất" thành "trả góp",
+"rút cạt" thành "rút cạn".
+
+### File .docx trông thế nào
+
+- Khổ A4, chữ Cambria, căn đều hai bên, thụt đầu dòng, giãn dòng rộng cho dễ đọc.
+- Đầu tài liệu: tiêu đề, tên file video, thời lượng, ngày biên tập và model AI.
+- Đầu mỗi trang từ trang 2 có tên tài liệu; chân trang đánh số "Trang 1 / 4".
+- **Trang cuối là Tóm tắt ý chính**: một đoạn tổng quan và 3–8 ý chính. Trang
+  này ghi rõ là do AI tóm tắt, để không lẫn với lời người nói. Bỏ tích *Thêm
+  trang tóm tắt ý chính* nếu không cần.
+- Tiêu đề do AI đặt theo nội dung (tên file video thường là một dãy số). Tắt
+  tóm tắt thì tiêu đề lấy từ tên file.
+- Tiêu đề và đề mục dùng kiểu Heading của Word, nên khung Navigation và mục lục
+  tự động nhận ra. Ngôn ngữ đánh dấu là tiếng Việt để Word kiểm chính tả đúng.
+
+### Sửa tay rồi làm lại
+
+Nếu thấy chỗ nào máy nghe sai, sửa thẳng trong file `.txt` rồi bấm **Biên tập lại
+từ .txt**. App không nhận dạng lại mà chỉ chạy lại bước AI và ghi đè `.docx`.
+
+Ô **Biên tập văn bản** ở trang Gemini AI là chỗ ghi tên riêng, thuật ngữ hay bị
+nghe sai (mỗi dòng một mục). AI sẽ theo đó mà viết cho đúng.
+
+Nếu bước AI hỏng giữa chừng (hết hạn mức, mất mạng), file `.txt` vẫn còn. Chạy lại
+là app biên tập tiếp mà không nhận dạng lại.
+
+### Vì sao không dùng câu mồi cho tiếng Việt
+
+Lúc thử với video mẫu, đưa một câu mồi kiểu "Đây là bài nói tiếng Việt, có dấu câu"
+khiến Whisper **đọc lặp lại chính câu mồi đó và đè lên lời thật**, mất trắng gần
+một phút nội dung. Bỏ câu mồi thì bản chép lời đủ và vẫn có dấu câu. Câu rác
+"Hãy subscribe cho kênh Ghiền Mì Gõ…" mà Whisper hay chèn vào đoạn nhạc nền cũng
+được lọc bỏ.
+
 ## Gộp video
 
 Bấm **"Gộp video..."** để nối toàn bộ video trong danh sách thành một file, theo
@@ -234,6 +306,11 @@ videoocr.bat "D:\Phim" --translate --gemini-key AIza... --gemini-key AIza...
 
 REM Chỉ dịch các .srt đã có, không nhận dạng lại
 videoocr.bat "D:\Phim" --translate-only --gemini-key AIza...
+
+REM Văn bản: chép lời tiếng Việt, AI biên tập, xuất .docx có trang tóm tắt
+videoocr.bat "D:\Bai giang" --docx --gemini-key AIza...
+videoocr.bat "D:\Bai giang" --docx --no-summary
+videoocr.bat "D:\Bai giang" --docx-from-txt        REM biên tập lại từ .txt đã sửa tay
 ```
 
 `videoocr.bat --help` để xem toàn bộ tham số.
@@ -260,7 +337,7 @@ dựng phim đang chiếm card.
 **Chạy rất chậm, nhật ký ghi `cpu`.** Card không được nhận. Kiểm tra `nvidia-smi`
 chạy được không, và cập nhật driver lên bản mới.
 
-**Phụ đề tiếng Trung ra phồn thể trong khi muốn giản thể.** Đặt Kiểu chữ Trung là
+**Phụ đề tiếng Trung ra phồn thể trong khi muốn giản thể.** Đặt Chữ Trung (trang Nhận dạng giọng nói) là
 *Giản thể*. Phần chuyển đổi chạy sau khi nhận dạng nên chắc chắn đồng nhất cả file.
 
 **Phụ đề có những câu lạ kiểu "请不吝点赞订阅转发打赏".** Đó là câu rác Whisper học từ
@@ -296,8 +373,12 @@ videoocr/
   cleaner.py      Lọc câu rác và khối lặp
   chinese.py      Chuyển giản thể <-> phồn thể bằng OpenCC
   pipeline.py     Điều phối toàn bộ, phát sự kiện tiến trình
-  translator.py   Gọi Gemini dịch tiếng Việt, xoay vòng API key
+  translator.py   Gọi Gemini (xoay vòng API key) và dịch phụ đề tiếng Việt
+  transcript.py   Nối khối phụ đề thành từng câu cho file .txt
+  editor.py       Nhờ Gemini biên tập, đo độ trung thành, tóm tắt ý chính
+  document.py     Dựng file .docx bằng python-docx
   merger.py       Gộp nhiều video thành một file bằng ffmpeg
+  theme.py        Bảng màu, font, kiểu widget
   gui.py          Cửa sổ tkinter
   cli.py          Giao diện dòng lệnh
 ```
@@ -311,5 +392,5 @@ GUI và CLI dùng chung `pipeline.run()`, nên sửa logic ở một nơi là c�
 ```
 
 Toàn bộ test chạy được mà không cần GPU, không cần ffmpeg và không gọi API thật —
-phần nhận dạng và phần gọi Gemini đều được thay bằng bản giả, nên chạy test không
-tốn hạn mức API.
+phần nhận dạng, phần dịch và phần biên tập đều được thay bằng bản giả, nên chạy
+test không tốn hạn mức API.
