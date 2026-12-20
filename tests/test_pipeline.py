@@ -632,9 +632,9 @@ class TestDocuments:
 
 
 class TestLocalAi:
-    """Chọn LLM trên máy: không cần API key, gửi mỗi lần ít chữ hơn."""
+    """Chọn LLM trên máy: không cần API key."""
 
-    def test_editor_uses_local_client_with_small_chunks(self, folder):
+    def test_editor_uses_local_client(self, folder):
         from videoocr.localllm import EDIT_CHUNK_CHARS, LocalClient
         settings = make_settings(folder, ai_provider="local", gemini_keys=[],
                                  local_url="localhost:1234", local_model="gemma")

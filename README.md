@@ -261,7 +261,7 @@ trong bài không đổi; tiêu đề mục là chữ duy nhất AI tự viết 
 trang hỏng thì vẫn ra file kiểu tạp chí, chỉ là không chia mục.
 
 **Gửi AI ít lượt nhất.** Bài ngắn (gọn trong một lần gửi: chừng 6000 ký tự với
-Gemini, 2500 ký tự với LLM trên máy) chỉ tốn **một lượt** cho cả biên tập, tóm tắt
+Gemini lẫn LLM trên máy) chỉ tốn **một lượt** cho cả biên tập, tóm tắt
 và dàn trang. Bài dài thì biên tập từng phần, rồi **một lượt chung** cho tóm tắt
 và dàn trang. Kiểm tra độ trung thành vẫn chạy như cũ: lượt gộp mà AI sửa quá tay
 hay trả lời cụt thì app tự quay về gửi riêng từng việc.
@@ -328,11 +328,12 @@ API kiểu OpenAI (`/v1/chat/completions`) như llama.cpp server, vLLM cũng đ�
 
 Cần biết trước:
 
-- **Chậm hơn Gemini nhiều.** Model trên máy để ngữ cảnh ngắn (LM Studio mặc định
-  vài nghìn token), nên app gửi mỗi lần ít hơn: khoảng 2.500 chữ cái cho biên tập,
-  50 dòng cho dịch phụ đề. Gửi vẫn quá dài thì máy chủ báo lỗi độ dài ngữ cảnh, app
-  tự chia đôi rồi gửi lại. Tăng *Context Length* khi nạp model trong LM Studio sẽ
-  đỡ phải chia.
+- **Chậm hơn Gemini nhiều.** Biên tập gửi mỗi lần khoảng 6.000 chữ cái như
+  Gemini, nên video ngắn chỉ tốn một lượt cho cả biên tập, tóm tắt và dàn trang;
+  dịch phụ đề gửi 50 dòng một lần. Lượt đó cần chừng 8.000 token ngữ cảnh: nếu
+  model nạp với *Context Length* nhỏ hơn (LM Studio có khi để mặc định 4096), máy
+  chủ báo tràn và app tự chia đôi gửi lại - vẫn xong nhưng chậm hơn. Đặt Context
+  Length từ 8192 trở lên khi nạp model để khỏi phải chia.
 - **Model nhỏ biên tập tiếng Việt kém hơn.** App vẫn đo lại từng đoạn như với
   Gemini: phần nào AI thêm hay bớt quá nhiều chữ thì giữ nguyên bản chép lời. Model
   càng nhỏ thì càng nhiều phần phải giữ nguyên.

@@ -39,8 +39,9 @@ LIST_TIMEOUT = 10
 MAX_ATTEMPTS = 3
 RETRY_PAUSE = 3.0
 
-# Model trên máy để ngữ cảnh ngắn: gửi mỗi lần ít hơn Gemini.
-EDIT_CHUNK_CHARS = 2500
+# Bằng Gemini: bài video ngắn gửi một lượt là xong cả biên tập, tóm tắt, dàn
+# trang. Model để ngữ cảnh ngắn quá thì máy chủ báo tràn, app tự chia đôi gửi lại.
+EDIT_CHUNK_CHARS = 6000
 TRANSLATE_BATCH = 50
 
 _NOT_CHAT = ("embed", "rerank", "whisper", "tts")
