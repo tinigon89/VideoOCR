@@ -1,16 +1,15 @@
 """Dựng file .docx từ văn bản đã biên tập, trình bày theo lối bài tạp chí.
 
-Trang mở đầu chỉ có tít lớn chữ không chân hẹp ngang. Phần thân chia hai cột căn đều - cột hẹp chừng 45-50 chữ cái một
-dòng là độ dài mắt đọc nhanh nhất, và tiếng Việt toàn tiếng ngắn nên căn đều
-trong cột hẹp không bị hở lỗ. Đoạn đầu có chữ hoa thả (drop cap), giữa bài có
-câu trích in to. Câu trích là **nguyên văn** trong bài, đã kiểm bằng máy ở
+Trang mở đầu chỉ có tít lớn chữ không chân hẹp ngang. Phần thân một cột căn đều,
+lề hai bên rộng để mỗi dòng chừng 75 chữ cái - quá dài thì mắt khó tìm đầu dòng
+sau. Đoạn đầu có chữ hoa thả (drop cap), giữa bài có câu trích in to. Câu trích là **nguyên văn** trong bài, đã kiểm bằng máy ở
 ``editor.verbatim_quotes`` - nó chỉ nhắc lại, không thêm lời.
 
 Lề trái phải bằng nhau. Word không gạch chân xanh đỏ: tài liệu đánh dấu tiếng
 Việt và tắt hiển thị lỗi chính tả, ngữ pháp - bộ kiểm của Word hay bắt nhầm
 tên riêng và chữ nước ngoài trong lời nói.
 
-Trang cuối là phần tóm tắt, một cột.
+Trang cuối là phần tóm tắt.
 """
 
 from __future__ import annotations
@@ -21,7 +20,6 @@ from datetime import datetime
 from pathlib import Path
 
 from docx import Document
-from docx.enum.section import WD_SECTION
 from docx.enum.style import WD_STYLE_TYPE
 from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_LINE_SPACING, WD_TAB_ALIGNMENT
 from docx.oxml import OxmlElement
@@ -33,8 +31,8 @@ from .editor import DocLayout, DocSummary
 BODY_FONT = "Cambria"
 DISPLAY_FONT = "Bahnschrift SemiBold"            # đề mục, chuyên mục, số trang
 TITLE_FONT = "Bahnschrift SemiBold Condensed"    # tít lớn trang đầu
-BODY_SIZE = 11
-BODY_LINE = 15.5                                 # pt, cố định để chữ hoa thả khớp dòng
+BODY_SIZE = 11.5
+BODY_LINE = 16.5                                 # pt, cố định để chữ hoa thả khớp dòng
 
 INK = RGBColor(0x1C, 0x24, 0x23)
 ACCENT = RGBColor(0x0E, 0x6A, 0x5F)     # xanh mực, cùng sắc với nút chính của app
@@ -44,10 +42,13 @@ TINT = "EDF4F2"                          # nền ô tổng quan
 RULE_HEX = "C5D1CE"
 
 PAGE_W, PAGE_H = 21.0, 29.7
-MARGIN_X = 2.0                           # lề trái = lề phải
-COLUMN_GAP = 0.85
-DROP_LINES = 3
-DROP_MIN_CHARS = 90                      # đoạn chưa tới 3 dòng thì thả chữ trông như lỗi
+MARGIN_X = 3.0                           # lề trái = lề phải, kiểu tạp chí
+PLAIN_MARGIN_X = 2.0                     # kiểu đơn giản
+QUOTE_INDENT = 1.5                       # câu trích thụt vào hai bên
+# Chữ hoa thả cao bao nhiêu dòng tuỳ đoạn đầu dài bao nhiêu: đoạn ngắn hơn chiều
+# cao chữ thả thì đoạn sau bị thụt vào theo, trông như lỗi. Một dòng ~78 chữ cái.
+DROP_TALL_CHARS = 180                    # từ chừng này: thả 3 dòng
+DROP_MIN_CHARS = 95                      # từ chừng này: thả 2 dòng; ngắn hơn thì thôi
 QUOTE_MIN_PARAGRAPHS = 4
 
 POINT_STYLE = "Key Point"
@@ -182,39 +183,6 @@ def _field(paragraph, instruction: str, *, font: str, size: float, colour: RGBCo
     paragraph._p.append(field)
 
 
-def _section_after(document, paragraph, start):
-    """Mở vùng mới ngay sau ``paragraph``.
-
-    python-docx đặt dấu ngắt vùng vào một đoạn trống mới, thành ra hở một dòng
-    giữa bài. Word thì gắn dấu ngắt vào đoạn cuối của vùng trước - làm y vậy.
-    Riêng đoạn căn đều thì không: Word căn đều luôn dòng cuối của đoạn mang dấu
-    ngắt vùng, chữ bị kéo giãn. Khi đó để dấu ngắt trong một đoạn riêng cao
-    1 pt, gần như vô hình.
-    """
-    section = document.add_section(start)
-    holder = document.paragraphs[-1]
-    if paragraph is not None and paragraph.alignment != WD_ALIGN_PARAGRAPH.JUSTIFY:
-        sect = holder._p.pPr.find(qn("w:sectPr"))
-        paragraph._p.get_or_add_pPr().append(sect)
-        holder._p.getparent().remove(holder._p)
-    else:
-        fmt = holder.paragraph_format
-        fmt.line_spacing_rule = WD_LINE_SPACING.EXACTLY
-        fmt.line_spacing = Pt(1)
-        fmt.space_before = fmt.space_after = Pt(0)
-    return section
-
-
-def _columns(section, count: int) -> None:
-    sect = section._sectPr
-    cols = sect.find(qn("w:cols"))
-    if cols is None:
-        cols = OxmlElement("w:cols")
-        sect.append(cols)
-    cols.set(qn("w:num"), str(count))
-    cols.set(qn("w:space"), str(int(Cm(COLUMN_GAP).twips)))
-
-
 # ----- kiểu chữ -----------------------------------------------------------
 
 def _styles(document, magazine: bool) -> None:
@@ -275,14 +243,13 @@ def _styles(document, magazine: bool) -> None:
     pfmt.tab_stops.add_tab_stop(Cm(1.1))
 
 
-def _page(document, title: str) -> None:
+def _page(document, title: str, magazine: bool) -> None:
     section = document.sections[0]
     section.page_width, section.page_height = Cm(PAGE_W), Cm(PAGE_H)
     section.top_margin = Cm(2.0)
     section.bottom_margin = Cm(2.2)
-    section.left_margin = section.right_margin = Cm(MARGIN_X)
+    section.left_margin = section.right_margin = Cm(MARGIN_X if magazine else PLAIN_MARGIN_X)
     section.footer_distance = Cm(1.0)
-    _columns(section, 1)
 
     # Chân trang kiểu tạp chí: tên bài bên trái, số trang bên phải, gạch mảnh ở trên.
     # Kiểu Footer của mẫu có sẵn điểm dừng tab giữa trang (khổ Letter) - tên bài
@@ -327,17 +294,24 @@ def _split_drop(text: str) -> tuple[str, str] | None:
     return None
 
 
-def _drop_cap(document, letter: str) -> None:
-    """Đoạn chứa chữ hoa thả 3 dòng, đúng cách Word tự làm (framePr dropCap)."""
+def _drop_lines(text: str) -> int:
+    """Chữ hoa thả cao mấy dòng cho đoạn này, 0 là không thả."""
+    if len(text) >= DROP_TALL_CHARS:
+        return 3
+    return 2 if len(text) >= DROP_MIN_CHARS else 0
+
+
+def _drop_cap(document, letter: str, lines: int) -> None:
+    """Đoạn chứa chữ hoa thả, đúng cách Word tự làm (framePr dropCap)."""
     paragraph = document.add_paragraph()
     ppr = paragraph._p.get_or_add_pPr()
     ppr.append(_el("w:keepNext"))
-    ppr.append(_el("w:framePr", dropCap="drop", lines=DROP_LINES, wrap="around",
+    ppr.append(_el("w:framePr", dropCap="drop", lines=lines, wrap="around",
                    vAnchor="text", hAnchor="text"))
-    height = BODY_LINE * DROP_LINES
+    height = BODY_LINE * lines
     ppr.append(_el("w:spacing", after=0, line=int(height * 20), lineRule="exact"))
     run = _run(paragraph, letter, font=DISPLAY_FONT, size=height * 1.22, colour=ACCENT)
-    run._r.get_or_add_rPr().append(_el("w:position", val=-7))
+    run._r.get_or_add_rPr().append(_el("w:position", val=round(-7 * lines / 3)))
 
 
 def _pull_quote(document, quote: str) -> None:
@@ -348,10 +322,11 @@ def _pull_quote(document, quote: str) -> None:
     fmt.line_spacing = Pt(20)
     fmt.space_before = Pt(14)
     fmt.space_after = Pt(14)
+    fmt.left_indent = fmt.right_indent = Cm(QUOTE_INDENT)
     fmt.keep_together = True
     _border(paragraph, "top", ACCENT_HEX, 12, space=8)
     _border(paragraph, "bottom", ACCENT_HEX, 12, space=8)
-    _run(paragraph, f"“{quote}”", size=14.5, colour=ACCENT, italic=True)
+    _run(paragraph, f"“{quote}”", size=15, colour=ACCENT, italic=True)
 
 
 def _quote_slots(count: int, quotes: int, avoid=()) -> list[int]:
@@ -415,9 +390,10 @@ def _body(document, paragraphs: list[str], layout: DocLayout | None, magazine: b
         if index in headings:
             _section_heading(document, headings[index])
             indent_next = False
-        drop = _split_drop(text) if index == 0 and len(text) >= DROP_MIN_CHARS else None
+        lines = _drop_lines(text) if index == 0 else 0
+        drop = _split_drop(text) if lines else None
         if drop:
-            _drop_cap(document, drop[0])
+            _drop_cap(document, drop[0], lines)
             text = drop[1]
         last = document.add_paragraph(text)
         fmt = last.paragraph_format
@@ -470,14 +446,14 @@ def render_docx(info: DocInfo, paragraphs: list[str],
                 magazine: bool = True) -> bytes:
     """Nội dung file .docx. Trả về bytes để bên gọi tự ghi cho an toàn.
 
-    ``magazine``: dàn trang kiểu tạp chí (hai cột, chữ hoa thả, tiêu đề mục và câu
-    trích theo ``layout`` do AI đề xuất). Tắt thì ra bản một cột đơn giản.
+    ``magazine``: dàn trang kiểu tạp chí (lề rộng, chữ hoa thả, tiêu đề mục và câu
+    trích theo ``layout`` do AI đề xuất). Tắt thì ra bản đơn giản. Cả hai đều một cột.
     """
     document = Document()
     _styles(document, magazine)
     _language(document)
     _quiet_proofing(document)
-    _page(document, info.title)
+    _page(document, info.title, magazine)
 
     props = document.core_properties
     props.title = info.title
@@ -485,18 +461,8 @@ def render_docx(info: DocInfo, paragraphs: list[str],
     props.subject = f"Chép lời từ {info.source}"
     props.language = "vi-VN"
 
-    head = _head(document, info)
-
-    if magazine:
-        # Thân bài hai cột. Ngắt vùng "liền mạch" ở cả hai đầu để Word tự cân hai
-        # cột ở trang cuối thay vì dồn hết sang cột trái.
-        body = _section_after(document, head, WD_SECTION.CONTINUOUS)
-        _columns(body, 2)
-        last = _body(document, paragraphs, layout, magazine)
-        tail = _section_after(document, last, WD_SECTION.CONTINUOUS)
-        _columns(tail, 1)
-    else:
-        _body(document, paragraphs, None, magazine)
+    _head(document, info)
+    _body(document, paragraphs, layout if magazine else None, magazine)
 
     if summary is not None and (summary.overview or summary.points):
         _summary(document, summary)

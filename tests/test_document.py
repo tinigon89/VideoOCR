@@ -5,6 +5,7 @@ import io
 from docx import Document
 
 from docx.oxml.ns import qn
+from docx.shared import Cm
 from lxml import etree
 
 from videoocr.document import (POINT_STYLE, DocInfo,
@@ -81,10 +82,13 @@ def test_equal_side_margins():
     assert section.left_margin == section.right_margin
 
 
-def test_body_runs_in_two_columns():
+def test_magazine_body_is_one_column_with_wide_margins():
     document = build()
-    cols = [s._sectPr.find(qn("w:cols")).get(qn("w:num")) for s in document.sections]
-    assert cols == ["1", "2", "1"]
+    assert len(document.sections) == 1
+    assert 'w:num="2"' not in document.element.xml
+    section = document.sections[0]
+    measure = section.page_width - section.left_margin - section.right_margin
+    assert Cm(14) <= measure <= Cm(16)
 
 
 def test_page_number_in_footer():
@@ -102,6 +106,16 @@ def test_long_opening_paragraph_gets_drop_cap():
     assert drop.text == "T"
     assert drop._p.pPr.find(qn("w:framePr")).get(qn("w:dropCap")) == "drop"
     assert document.paragraphs[2].text == LONG[1:]
+
+
+def test_drop_cap_height_follows_paragraph_length():
+    def lines(text):
+        frame = build(body=(text, "Đoạn hai.")).element.find(".//" + qn("w:framePr"))
+        return None if frame is None else frame.get(qn("w:lines"))
+
+    assert lines(LONG) == "2"           # chừng hai dòng chữ: thả 2 dòng
+    assert lines(LONG + " " + LONG) == "3"
+    assert lines("Một câu ngắn chưa tới một dòng chữ.") is None
 
 
 def test_short_opening_paragraph_has_no_drop_cap():

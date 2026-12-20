@@ -65,7 +65,7 @@ def build_parser() -> argparse.ArgumentParser:
     group.add_argument("--no-summary", action="store_true",
                        help="Không thêm trang tóm tắt ý chính")
     group.add_argument("--plain", action="store_true",
-                       help="Trình bày một cột đơn giản, không dàn trang kiểu tạp chí")
+                       help="Trình bày đơn giản, không dàn trang kiểu tạp chí")
 
     return parser
 

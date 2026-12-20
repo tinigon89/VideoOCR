@@ -728,7 +728,7 @@ def _make_document(
         try:
             layout = editor.layout(paragraphs, log=log)
         except TranslationError as exc:
-            log(f"Không dàn trang được ({exc}), vẫn xuất bản hai cột không chia mục.", "warn")
+            log(f"Không dàn trang được ({exc}), vẫn xuất file nhưng không chia mục.", "warn")
         if layout is not None and (layout.headings or layout.quotes):
             log(f"Dàn trang: {len(layout.headings)} mục, {len(layout.quotes)} câu trích.",
                 "info")
