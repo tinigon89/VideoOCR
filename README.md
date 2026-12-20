@@ -125,6 +125,7 @@ tiếng Việt. Đổi chế độ thì bảng đổi luôn hai cột trạng th
 | **Compute type** | `float16` cho GPU. Nếu báo hết VRAM thì đổi sang `int8_float16`. |
 | **Batch size** | Càng lớn càng nhanh nhưng càng tốn VRAM. 8 là vừa cho card 11 GB. |
 | **Lọc khoảng lặng (VAD)** | Bỏ qua đoạn không có tiếng nói. Nên để bật. |
+| **Nghe lại đoạn bị lọc** | Bộ lọc khoảng lặng hay tưởng lời thoại lẫn trong nhạc nền là nhạc, làm phụ đề hụt câu. Ô này cho Whisper nghe lại những quãng dài từ 6 giây trở lên chưa có chữ nào, cắt thành từng khúc 10 giây, và chỉ giữ câu nó nghe chắc chắn: câu bịa kiểu "字幕由 Amara.org 社群提供" hay "哼哼哼" lặp đi lặp lại bị bỏ. Tốn thêm vài giây mỗi video. Nên để bật. |
 | **Lọc câu rác** | Xoá những câu quảng cáo Whisper hay bịa ra ở đoạn im lặng. Nên để bật. |
 | **Làm lại cả video đã xong** | Mặc định tắt, tức là video nào đã có phụ đề (hoặc .docx ở chế độ văn bản) thì bỏ qua. Nhờ vậy chạy lại giữa chừng không phải làm lại từ đầu. |
 | **Thư mục model** | Nơi tải và lưu model. Để trống là dùng `models\` cạnh app. |
@@ -154,6 +155,11 @@ Kết quả cuối cùng là **một file `.srt` tiếng Việt duy nhất**:
 EP01.mp4
 EP01.srt        <- tiếng Việt, đây là file trình phát sẽ dùng
 ```
+
+Câu nói bằng thứ tiếng khác ngôn ngữ chính (một câu tiếng Nhật trong phim Trung chẳng hạn)
+cũng được dịch sang tiếng Việt. Câu tiếng Nhật giữ nguyên chữ Hán gốc, không bị đổi
+sang giản thể hay phồn thể. Chỉ những dòng toàn tiếng hô, tiếng cảm thán hay ký hiệu
+mới được để nguyên.
 
 Nếu dịch hỏng giữa chừng, bản nguyên ngữ `EP01.stt` vẫn nằm đó. Chạy lại là app
 dịch tiếp từ đó, **không nhận dạng lại từ đầu** — bước tốn thời gian nhất được
@@ -404,6 +410,7 @@ videoocr.bat "D:\Phim" --language zh --chinese s        REM tiếng Trung, ra gi
 videoocr.bat "D:\Phim" --language en --model distil-large-v3
 videoocr.bat "D:\Phim" --auto-language --overwrite
 videoocr.bat "D:\Phim" --compute-type int8_float16 --batch-size 4
+videoocr.bat "D:\Phim" --no-gap-fill               REM không nghe lại đoạn bị lọc
 
 REM Dịch tiếng Việt, nhiều key thì lặp lại --gemini-key
 videoocr.bat "D:\Phim" --translate --gemini-key AIza... --gemini-key AIza...
@@ -452,6 +459,10 @@ chạy được không, và cập nhật driver lên bản mới.
 
 **Phụ đề có những câu lạ kiểu "请不吝点赞订阅转发打赏".** Đó là câu rác Whisper học từ
 phụ đề YouTube. Bật *Lọc câu rác* và *Lọc khoảng lặng*.
+
+**Phụ đề thiếu câu, nhất là đoạn có nhạc nền.** Bộ lọc khoảng lặng tưởng đó là nhạc nên
+bỏ qua. Bật *Nghe lại đoạn bị lọc* (trang Nhận dạng giọng nói), rồi chạy lại video đó
+với ô *Làm lại cả video đã xong* được tích.
 
 **Một video bị lỗi.** Loạt vẫn chạy tiếp, video lỗi được ghi vào nhật ký và bỏ qua.
 Chạy lại lần nữa thì chỉ những video còn thiếu phụ đề mới được xử lý.

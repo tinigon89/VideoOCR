@@ -31,6 +31,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--no-recursive", action="store_true", help="Không quét thư mục con")
     parser.add_argument("--overwrite", action="store_true", help="Ghi đè file .srt đã có")
     parser.add_argument("--no-vad", action="store_true", help="Tắt lọc khoảng lặng")
+    parser.add_argument("--no-gap-fill", action="store_true",
+                        help="Không nghe lại những quãng dài bộ lọc khoảng lặng bỏ qua")
     parser.add_argument("--keep-junk", action="store_true", help="Không lọc câu rác")
     parser.add_argument("--prompt", help="Câu mồi cho model")
     parser.add_argument("--model-dir",
@@ -124,6 +126,8 @@ def settings_from_args(args: argparse.Namespace) -> Settings:
         settings.overwrite = True
     if args.no_vad:
         settings.vad_filter = False
+    if args.no_gap_fill:
+        settings.vad_gap_fill = False
     if args.keep_junk:
         settings.filter_hallucinations = False
 

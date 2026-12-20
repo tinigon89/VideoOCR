@@ -72,8 +72,10 @@ Quy tắc bắt buộc:
 - Không gộp hai dòng làm một, không tách một dòng thành hai.
 - Dịch trọn nghĩa từng dòng, kể cả khi dòng đó là câu dở dang.
 - Giữ nguyên tên riêng, số liệu và các thán từ.
+- Phim có thể lẫn câu bằng ngôn ngữ khác (tiếng Nhật, tiếng Anh, tiếng Hàn...):
+  những câu đó cũng dịch sang tiếng Việt, không để nguyên.
 - Không thêm lời giải thích, không thêm dấu ngoặc chú thích.
-- Nếu một dòng không có gì để dịch, trả lại đúng nội dung gốc.
+- Chỉ khi dòng toàn là tiếng kêu, thán từ hay ký hiệu thì trả lại đúng nội dung gốc.
 - Xưng hô phải nhất quán trong suốt cả file.
 {extra}{context}
 Dữ liệu vào (JSON):

@@ -647,14 +647,19 @@ class App(ttk.Frame):
         self.var_vad = tk.BooleanVar(value=True)
         ttk.Checkbutton(tools, text="Lọc khoảng lặng", variable=self.var_vad,
                         style="OnCard.TCheckbutton").grid(row=0, column=2, padx=(0, 18))
+        self.var_gap_fill = tk.BooleanVar(value=True)
+        ttk.Checkbutton(tools, text="Nghe lại đoạn bị lọc", variable=self.var_gap_fill,
+                        style="OnCard.TCheckbutton").grid(row=0, column=3, padx=(0, 18))
         self.var_filter = tk.BooleanVar(value=True)
         ttk.Checkbutton(tools, text="Lọc câu rác", variable=self.var_filter,
-                        style="OnCard.TCheckbutton").grid(row=0, column=3)
+                        style="OnCard.TCheckbutton").grid(row=0, column=4)
 
         hint = ttk.Label(card, style="CardHint.TLabel", justify="left", text=(
             "large-v3 chính xác nhất cho tiếng Trung và tiếng Việt. Báo hết VRAM thì đổi "
-            "Compute type sang int8_float16 hoặc giảm Batch size. Lọc câu rác bỏ những "
-            "câu Whisper hay bịa ở đoạn nhạc nền, như lời kêu gọi đăng ký kênh."))
+            "Compute type sang int8_float16 hoặc giảm Batch size. Nhạc nền to dễ làm Lọc "
+            "khoảng lặng bỏ sót lời thoại; Nghe lại đoạn bị lọc cho Whisper nghe lại những "
+            "quãng dài không ra chữ nào. Lọc câu rác bỏ những câu Whisper hay bịa ở đoạn "
+            "nhạc nền, như lời kêu gọi đăng ký kênh."))
         hint.grid(row=4, column=0, columnspan=4, sticky="ew", pady=(10, 0))
         self._wrap(hint)
 
@@ -1445,6 +1450,7 @@ class App(ttk.Frame):
         self.var_compute.set(s.compute_type if s.compute_type in COMPUTE_TYPES else "float16")
         self.var_batch.set(s.batch_size)
         self.var_vad.set(s.vad_filter)
+        self.var_gap_fill.set(s.vad_gap_fill)
         self.var_filter.set(s.filter_hallucinations)
         self.var_model_dir.set(s.model_dir)
         self.var_translate.set(s.translate_enabled)
@@ -1492,6 +1498,7 @@ class App(ttk.Frame):
         except (tk.TclError, ValueError):
             s.batch_size = 8
         s.vad_filter = self.var_vad.get()
+        s.vad_gap_fill = self.var_gap_fill.get()
         s.filter_hallucinations = self.var_filter.get()
         s.model_dir = self.var_model_dir.get().strip()
         s.translate_enabled = self.var_translate.get()

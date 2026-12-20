@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import shutil
 import tempfile
 import threading
@@ -216,6 +217,9 @@ def recover_partials(root: Path, recursive: bool = True) -> list[Path]:
     return rescued
 
 
+_KANA = re.compile(r"[\u3040-\u30ff]")
+
+
 def _build_subtitle(words, language: str | None, settings: Settings) -> list[Cue]:
     """Từ danh sách từ có mốc thời gian ra danh sách khối phụ đề hoàn chỉnh."""
     cues = build_cues(
@@ -228,7 +232,10 @@ def _build_subtitle(words, language: str | None, settings: Settings) -> list[Cue
 
     if language == "zh" and settings.chinese_variant in {"s", "t"}:
         for cue in cues:
-            cue.text = chinese.convert(cue.text, settings.chinese_variant)
+            # Câu tiếng Nhật lẫn trong phim Trung (có kana) thì để nguyên chữ Hán
+            # kiểu Nhật, đổi sang giản thể là sai chữ.
+            if not _KANA.search(cue.text):
+                cue.text = chinese.convert(cue.text, settings.chinese_variant)
 
     return finalize_cues(
         cues,
@@ -446,6 +453,7 @@ def _load_transcriber(settings: Settings, emit: Emit) -> Transcriber:
         beam_size=settings.beam_size,
         vad_filter=settings.vad_filter,
         model_dir=model_dir,
+        gap_fill=settings.vad_gap_fill,
     )
 
     if not transcriber.supports_language(settings.language):

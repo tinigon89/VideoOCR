@@ -161,6 +161,8 @@ class Settings:
     batch_size: int = 8           # vừa với 11GB VRAM của 2080 Ti
     beam_size: int = 5
     vad_filter: bool = True
+    # Nghe lại những quãng dài VAD bỏ qua (nhạc nền đè lên lời thoại), lọc câu bịa.
+    vad_gap_fill: bool = True
     overwrite: bool = False       # mặc định bỏ qua video đã có .srt
     chinese_variant: str = "s"    # s | t | none
     initial_prompt: str = DEFAULT_ZH_PROMPT
