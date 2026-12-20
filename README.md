@@ -247,12 +247,11 @@ chia mục).
 
 Ở bước 4, sau khi sửa chính tả, AI đọc lại cả bài để **dàn trang**: chia bài thành
 vài mục theo chủ đề và đặt cho mỗi mục một tiêu đề ngắn, rồi chọn câu trích. Chữ
-trong bài không đổi. Tiêu đề mục là chữ duy nhất AI tự viết trong phần thân, nên
-cuối tài liệu ghi rõ điều đó. Dàn trang hỏng thì vẫn ra file hai cột, chỉ là
-không chia mục.
+trong bài không đổi; tiêu đề mục là chữ duy nhất AI tự viết trong phần thân. Dàn
+trang hỏng thì vẫn ra file hai cột, chỉ là không chia mục.
 
-- Trang đầu có vạch màu, dòng chuyên mục, tít lớn (Bahnschrift hẹp ngang), rồi
-  dòng nguồn: tên file video, thời lượng, ngày biên tập và model AI.
+- Trang đầu chỉ có tít lớn (Bahnschrift hẹp ngang) và một đường kẻ mảnh, không
+  dòng nguồn hay ghi chú nào khác.
 - Phần thân chia **hai cột**, chữ Cambria, căn đều hai bên, lề trái phải bằng
   nhau. Đoạn đầu có **chữ hoa thả** cao 3 dòng. Các đoạn sau thụt đầu dòng, không
   cách dòng, như sách báo. Cuối bài có dấu ■.
@@ -263,8 +262,7 @@ không chia mục.
   hai lần liền.
 - Chân trang có tên bài bên trái, số trang bên phải.
 - **Trang cuối là Tóm tắt ý chính**: một đoạn tổng quan và 3–8 ý chính đánh số
-  theo thứ tự xuất hiện. Trang này ghi rõ là do AI tóm tắt, để không lẫn với
-  lời người nói. Bỏ tích *Thêm trang tóm tắt ý chính* nếu không cần.
+  theo thứ tự xuất hiện. Bỏ tích *Thêm trang tóm tắt ý chính* nếu không cần.
 - Tiêu đề do AI đặt theo nội dung (tên file video thường là một dãy số). Tắt
   tóm tắt thì tiêu đề lấy từ tên file.
 - Tiêu đề và đề mục dùng kiểu Heading của Word, nên khung Navigation và mục lục

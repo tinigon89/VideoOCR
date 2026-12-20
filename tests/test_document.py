@@ -7,7 +7,7 @@ from docx import Document
 from docx.oxml.ns import qn
 from lxml import etree
 
-from videoocr.document import (AI_NOTE, KICKER, LAYOUT_NOTE, POINT_STYLE, DocInfo,
+from videoocr.document import (POINT_STYLE, DocInfo,
                                _place_quotes, _quote_slots, render_docx,
                                title_from_filename)
 from videoocr.editor import DocLayout, DocSummary
@@ -27,13 +27,19 @@ def texts(document):
 def test_title_meta_and_body_in_order():
     document = build()
     paragraphs = texts(document)
-    assert paragraphs[0] == KICKER
-    assert paragraphs[1] == "Vòng luẩn quẩn"
-    assert document.paragraphs[1].style.name == "Title"
-    assert "Nguồn: phim.mp4" in paragraphs[2]
-    assert "6 phút 45 giây" in paragraphs[2]
-    assert paragraphs[3] == "Đoạn một."
-    assert paragraphs[4].startswith("Đoạn hai.")      # kèm dấu hết bài
+    assert paragraphs[0] == "Vòng luẩn quẩn"
+    assert document.paragraphs[0].style.name == "Title"
+    assert paragraphs[1] == "Đoạn một."
+    assert paragraphs[2].startswith("Đoạn hai.")      # kèm dấu hết bài
+
+
+def test_no_kicker_meta_or_ai_notes():
+    document = build(DocSummary(title="T", overview="O", points=["Ý."]),
+                     body=[f"Đoạn {n}." for n in range(6)],
+                     layout=DocLayout(headings={2: "Mục"}))
+    text = "\n".join(texts(document))
+    for gone in ("Chép lời video", "Nguồn:", "Chép lời và biên tập", "do AI"):
+        assert gone not in text
 
 
 def test_no_summary_page_without_summary():
@@ -51,7 +57,7 @@ def test_summary_page_comes_last():
     assert "Tổng quan ngắn." in paragraphs[start:]
     points = [p.text for p in document.paragraphs[start:] if p.style.name == POINT_STYLE]
     assert points == ["1\tÝ một.", "2\tÝ hai."]
-    assert paragraphs[-1] == AI_NOTE
+    assert paragraphs[-1] == "2\tÝ hai."
 
 
 def test_body_is_marked_vietnamese():
@@ -92,10 +98,10 @@ LONG = ("Tiền của đàn ông đều dùng để nuôi phụ nữ, tiền c�
 
 def test_long_opening_paragraph_gets_drop_cap():
     document = build(body=(LONG, "Đoạn hai."))
-    drop = document.paragraphs[3]
+    drop = document.paragraphs[1]
     assert drop.text == "T"
     assert drop._p.pPr.find(qn("w:framePr")).get(qn("w:dropCap")) == "drop"
-    assert document.paragraphs[4].text == LONG[1:]
+    assert document.paragraphs[2].text == LONG[1:]
 
 
 def test_short_opening_paragraph_has_no_drop_cap():
@@ -120,14 +126,6 @@ def test_section_headings_open_their_paragraphs():
     assert document.paragraphs[at].style.name == "Heading 2"
     assert paragraphs[at + 1] == "Đoạn số 3."
     assert paragraphs.index("Phần cuối") + 1 == paragraphs.index("Đoạn số 5.")
-    assert paragraphs[-1] == LAYOUT_NOTE      # không có trang tóm tắt thì ghi chú cuối bài
-
-
-def test_layout_note_joins_summary_note():
-    document = build(DocSummary(title="T", overview="O", points=["Ý."]),
-                     body=[f"Đoạn {n}." for n in range(6)],
-                     layout=DocLayout(headings={2: "Mục"}))
-    assert texts(document)[-1] == AI_NOTE + " " + LAYOUT_NOTE
 
 
 def test_plain_layout_is_one_column_without_magazine_touches():
@@ -135,7 +133,7 @@ def test_plain_layout_is_one_column_without_magazine_touches():
     document = build(body=body, magazine=False,
                      layout=DocLayout(headings={3: "Mục"}, quotes=["Đoạn số 4 dài đủ để trích."]))
     paragraphs = texts(document)
-    assert paragraphs[0] == "Vòng luẩn quẩn" and KICKER not in paragraphs
+    assert paragraphs[0] == "Vòng luẩn quẩn"
     assert LONG in paragraphs and "Mục" not in paragraphs
     xml = document.element.xml
     assert "w:dropCap" not in xml

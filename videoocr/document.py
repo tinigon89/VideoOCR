@@ -1,7 +1,6 @@
 """Dựng file .docx từ văn bản đã biên tập, trình bày theo lối bài tạp chí.
 
-Trang mở đầu có dòng chuyên mục, tít lớn chữ không chân hẹp ngang, dòng
-nguồn nhỏ. Phần thân chia hai cột căn đều - cột hẹp chừng 45-50 chữ cái một
+Trang mở đầu chỉ có tít lớn chữ không chân hẹp ngang. Phần thân chia hai cột căn đều - cột hẹp chừng 45-50 chữ cái một
 dòng là độ dài mắt đọc nhanh nhất, và tiếng Việt toàn tiếng ngắn nên căn đều
 trong cột hẹp không bị hở lỗ. Đoạn đầu có chữ hoa thả (drop cap), giữa bài có
 câu trích in to. Câu trích là **nguyên văn** trong bài, đã kiểm bằng máy ở
@@ -11,8 +10,7 @@ Lề trái phải bằng nhau. Word không gạch chân xanh đỏ: tài liệu 
 Việt và tắt hiển thị lỗi chính tả, ngữ pháp - bộ kiểm của Word hay bắt nhầm
 tên riêng và chữ nước ngoài trong lời nói.
 
-Trang cuối là phần tóm tắt, một cột, có ghi chú rõ là do AI viết - để người
-đọc không lẫn nó với lời người nói.
+Trang cuối là phần tóm tắt, một cột.
 """
 
 from __future__ import annotations
@@ -52,11 +50,6 @@ DROP_LINES = 3
 DROP_MIN_CHARS = 90                      # đoạn chưa tới 3 dòng thì thả chữ trông như lỗi
 QUOTE_MIN_PARAGRAPHS = 4
 
-KICKER = "Chép lời video"
-AI_NOTE = ("Trang này do AI tóm tắt từ chính nội dung phía trên. Phần thân tài liệu "
-           "giữ nguyên lời người nói, chỉ sửa chính tả, dấu câu và chia đoạn.")
-LAYOUT_NOTE = ("Tiêu đề các mục do AI đặt để dễ theo dõi; câu trích in to là nguyên văn "
-               "trong bài.")
 POINT_STYLE = "Key Point"
 
 
@@ -315,37 +308,12 @@ def _page(document, title: str) -> None:
 
 # ----- nội dung -----------------------------------------------------------
 
-def _head(document, info: DocInfo, magazine: bool):
-    if magazine:
-        kicker = document.add_paragraph()
-        kicker.paragraph_format.line_spacing_rule = WD_LINE_SPACING.SINGLE
-        kicker.paragraph_format.space_after = Pt(8)
-        kicker.paragraph_format.keep_with_next = True
-        _border(kicker, "top", ACCENT_HEX, 36, space=10)     # vạch dày mở bài
-        _run(kicker, KICKER, font=DISPLAY_FONT, size=10, colour=ACCENT, tracking=0.6)
-
-    document.add_paragraph(info.title, style="Title")
-
-    created = info.created or datetime.now()
-    rows = [f"Nguồn: {info.source}"]
-    if info.duration:
-        rows.append(f"Thời lượng: {info.duration}")
-    edited = f"Chép lời và biên tập ngày {created:%d/%m/%Y}"
-    if info.model:
-        edited += f", AI biên tập: {info.model}"
-    rows.append(edited)
-
-    meta = document.add_paragraph()
-    fmt = meta.paragraph_format
-    fmt.line_spacing_rule = WD_LINE_SPACING.EXACTLY
-    fmt.line_spacing = Pt(12.5)
-    fmt.space_after = Pt(18)
-    for index, row in enumerate(rows):
-        run = _run(meta, row, font=DISPLAY_FONT, size=8.5, colour=MUTED)
-        if index < len(rows) - 1:
-            run.add_break()
-    _border(meta, "bottom", RULE_HEX, 6, space=12)
-    return meta
+def _head(document, info: DocInfo):
+    """Chỉ có tít, kèm đường kẻ mảnh ngăn với thân bài."""
+    title = document.add_paragraph(info.title, style="Title")
+    title.paragraph_format.space_after = Pt(18)
+    _border(title, "bottom", RULE_HEX, 6, space=12)
+    return title
 
 
 def _split_drop(text: str) -> tuple[str, str] | None:
@@ -465,16 +433,7 @@ def _body(document, paragraphs: list[str], layout: DocLayout | None, magazine: b
     return last
 
 
-def _note(document, text: str, space_before: float = 16) -> None:
-    note = document.add_paragraph()
-    note.paragraph_format.space_before = Pt(space_before)
-    note.paragraph_format.line_spacing_rule = WD_LINE_SPACING.EXACTLY
-    note.paragraph_format.line_spacing = Pt(12)
-    _border(note, "top", RULE_HEX, 4, space=8)
-    _run(note, text, size=8.5, colour=MUTED, italic=True)
-
-
-def _summary(document, summary: DocSummary, laid_out: bool) -> None:
+def _summary(document, summary: DocSummary) -> None:
     heading = document.add_paragraph("Tóm tắt ý chính", style="Heading 1")
     heading.paragraph_format.page_break_before = True
     _border(heading, "top", ACCENT_HEX, 36, space=12)
@@ -503,7 +462,6 @@ def _summary(document, summary: DocSummary, laid_out: bool) -> None:
             _run(item, "\t")
             item.add_run(point)
 
-    _note(document, AI_NOTE + (" " + LAYOUT_NOTE if laid_out else ""))
 
 
 def render_docx(info: DocInfo, paragraphs: list[str],
@@ -527,13 +485,12 @@ def render_docx(info: DocInfo, paragraphs: list[str],
     props.subject = f"Chép lời từ {info.source}"
     props.language = "vi-VN"
 
-    meta = _head(document, info, magazine)
-    laid_out = magazine and layout is not None and bool(layout.headings or layout.quotes)
+    head = _head(document, info)
 
     if magazine:
         # Thân bài hai cột. Ngắt vùng "liền mạch" ở cả hai đầu để Word tự cân hai
         # cột ở trang cuối thay vì dồn hết sang cột trái.
-        body = _section_after(document, meta, WD_SECTION.CONTINUOUS)
+        body = _section_after(document, head, WD_SECTION.CONTINUOUS)
         _columns(body, 2)
         last = _body(document, paragraphs, layout, magazine)
         tail = _section_after(document, last, WD_SECTION.CONTINUOUS)
@@ -542,9 +499,7 @@ def render_docx(info: DocInfo, paragraphs: list[str],
         _body(document, paragraphs, None, magazine)
 
     if summary is not None and (summary.overview or summary.points):
-        _summary(document, summary, laid_out)
-    elif laid_out and layout.headings:
-        _note(document, LAYOUT_NOTE, space_before=10)
+        _summary(document, summary)
 
     buffer = io.BytesIO()
     document.save(buffer)
