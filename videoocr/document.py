@@ -1,8 +1,14 @@
 """Dựng file .docx từ văn bản đã biên tập, trình bày theo lối bài tạp chí.
 
-Trang mở đầu chỉ có tít lớn chữ không chân hẹp ngang. Phần thân một cột căn đều,
-lề hai bên rộng để mỗi dòng chừng 75 chữ cái - quá dài thì mắt khó tìm đầu dòng
-sau. Đoạn đầu có chữ hoa thả (drop cap), giữa bài có câu trích in to. Câu trích là **nguyên văn** trong bài, đã kiểm bằng máy ở
+Trang mở đầu chỉ có tít lớn. Phần thân một cột căn đều, giữa bài có tiêu đề mục
+và câu trích in to.
+
+Phải đọc được cả trên điện thoại. Trình xem trên điện thoại (Xem nhanh của iPhone,
+các app đọc sách) chỉ hiểu một phần định dạng Word, nên ở đây tránh những thứ nó
+làm hỏng: chữ hoa thả (chữ cái đứng riêng một dòng), đường kẻ phía trên và bên
+trái đoạn (mất hẳn), nền tô màu, thụt treo kèm tab (lệch dòng). Font là Georgia
+và Arial - có sẵn cả trên Windows lẫn iPhone, đủ dấu tiếng Việt - nên hai nơi
+hiện giống nhau, không bị thay bằng Times. Câu trích là **nguyên văn** trong bài, đã kiểm bằng máy ở
 ``editor.verbatim_quotes`` - nó chỉ nhắc lại, không thêm lời.
 
 Lề trái phải bằng nhau. Word không gạch chân xanh đỏ: tài liệu đánh dấu tiếng
@@ -28,27 +34,21 @@ from docx.shared import Cm, Pt, RGBColor
 
 from .editor import DocLayout, DocSummary
 
-BODY_FONT = "Cambria"
-DISPLAY_FONT = "Bahnschrift SemiBold"            # đề mục, chuyên mục, số trang
-TITLE_FONT = "Bahnschrift SemiBold Condensed"    # tít lớn trang đầu
+BODY_FONT = "Georgia"
+DISPLAY_FONT = "Arial"                           # tít, đề mục, số trang
 BODY_SIZE = 11.5
-BODY_LINE = 16.5                                 # pt, cố định để chữ hoa thả khớp dòng
+BODY_SPACING = 1.3                               # bội số dòng: co giãn được khi xem trên điện thoại
 
 INK = RGBColor(0x1C, 0x24, 0x23)
 ACCENT = RGBColor(0x0E, 0x6A, 0x5F)     # xanh mực, cùng sắc với nút chính của app
 MUTED = RGBColor(0x5F, 0x6D, 0x6A)
 ACCENT_HEX = "0E6A5F"
-TINT = "EDF4F2"                          # nền ô tổng quan
 RULE_HEX = "C5D1CE"
 
 PAGE_W, PAGE_H = 21.0, 29.7
-MARGIN_X = 3.0                           # lề trái = lề phải, kiểu tạp chí
-PLAIN_MARGIN_X = 2.0                     # kiểu đơn giản
-QUOTE_INDENT = 1.5                       # câu trích thụt vào hai bên
-# Chữ hoa thả cao bao nhiêu dòng tuỳ đoạn đầu dài bao nhiêu: đoạn ngắn hơn chiều
-# cao chữ thả thì đoạn sau bị thụt vào theo, trông như lỗi. Một dòng ~78 chữ cái.
-DROP_TALL_CHARS = 180                    # từ chừng này: thả 3 dòng
-DROP_MIN_CHARS = 95                      # từ chừng này: thả 2 dòng; ngắn hơn thì thôi
+MARGIN_X = 2.2                           # lề trái = lề phải; điện thoại thu cả trang
+                                         # cho vừa màn hình, lề hẹp thì chữ to hơn
+QUOTE_INDENT = 1.0                       # câu trích thụt vào hai bên
 QUOTE_MIN_PARAGRAPHS = 4
 
 POINT_STYLE = "Key Point"
@@ -137,10 +137,6 @@ def _border(paragraph, side: str, colour: str, size: int, space: int = 4) -> Non
     borders.append(_el(f"w:{side}", val="single", sz=size, space=space, color=colour))
 
 
-def _shade(paragraph, fill: str) -> None:
-    paragraph._p.get_or_add_pPr().append(_el("w:shd", val="clear", color="auto", fill=fill))
-
-
 def _strip_borders(style) -> None:
     ppr = style.element.find(qn("w:pPr"))
     if ppr is not None:
@@ -195,8 +191,8 @@ def _styles(document, magazine: bool) -> None:
     fmt.widow_control = True
     if magazine:
         normal.font.size = Pt(BODY_SIZE)
-        fmt.line_spacing_rule = WD_LINE_SPACING.EXACTLY
-        fmt.line_spacing = Pt(BODY_LINE)
+        fmt.line_spacing_rule = WD_LINE_SPACING.MULTIPLE
+        fmt.line_spacing = BODY_SPACING
         fmt.space_after = Pt(0)
     else:
         # Kiểu đơn giản: một cột rộng, chữ to hơn, cách đoạn rõ.
@@ -207,22 +203,22 @@ def _styles(document, magazine: bool) -> None:
 
     title = styles["Title"]
     _strip_borders(title)
-    _fonts(title.element, TITLE_FONT)
-    title.font.size = Pt(34 if magazine else 28)
-    title.font.bold = False
+    _fonts(title.element, DISPLAY_FONT)
+    title.font.size = Pt(30 if magazine else 26)
+    title.font.bold = True
     title.font.color.rgb = INK
     title.paragraph_format.line_spacing_rule = WD_LINE_SPACING.EXACTLY
-    title.paragraph_format.line_spacing = Pt(38 if magazine else 32)
+    title.paragraph_format.line_spacing = Pt(36 if magazine else 31)
     title.paragraph_format.space_after = Pt(10)
     title.paragraph_format.keep_with_next = True
 
     # Heading 2: tiêu đề mục trong bài. Heading 3: đề mục nhỏ ở trang tóm tắt.
-    for name, size, before, after in (("Heading 1", 24, 0, 14), ("Heading 2", 13, 14, 5),
+    for name, size, before, after in (("Heading 1", 22, 24, 14), ("Heading 2", 13, 14, 5),
                                       ("Heading 3", 11.5, 16, 6)):
         heading = styles[name]
         _fonts(heading.element, DISPLAY_FONT)
         heading.font.size = Pt(size)
-        heading.font.bold = False
+        heading.font.bold = True
         heading.font.italic = False
         heading.font.color.rgb = ACCENT
         heading.paragraph_format.line_spacing_rule = WD_LINE_SPACING.SINGLE
@@ -234,13 +230,11 @@ def _styles(document, magazine: bool) -> None:
     point.base_style = normal
     point.font.size = Pt(11.5)
     pfmt = point.paragraph_format
-    pfmt.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
-    pfmt.line_spacing_rule = WD_LINE_SPACING.EXACTLY
-    pfmt.line_spacing = Pt(16.5)
-    pfmt.left_indent = Cm(1.1)
-    pfmt.first_line_indent = Cm(-1.1)
+    # Không thụt treo kèm tab: trình xem trên điện thoại làm lệch dòng thứ hai.
+    pfmt.alignment = WD_ALIGN_PARAGRAPH.LEFT
+    pfmt.line_spacing_rule = WD_LINE_SPACING.MULTIPLE
+    pfmt.line_spacing = BODY_SPACING
     pfmt.space_after = Pt(9)
-    pfmt.tab_stops.add_tab_stop(Cm(1.1))
 
 
 def _page(document, title: str, magazine: bool) -> None:
@@ -248,7 +242,7 @@ def _page(document, title: str, magazine: bool) -> None:
     section.page_width, section.page_height = Cm(PAGE_W), Cm(PAGE_H)
     section.top_margin = Cm(2.0)
     section.bottom_margin = Cm(2.2)
-    section.left_margin = section.right_margin = Cm(MARGIN_X if magazine else PLAIN_MARGIN_X)
+    section.left_margin = section.right_margin = Cm(MARGIN_X)
     section.footer_distance = Cm(1.0)
 
     # Chân trang kiểu tạp chí: tên bài bên trái, số trang bên phải, gạch mảnh ở trên.
@@ -283,48 +277,17 @@ def _head(document, info: DocInfo):
     return title
 
 
-def _split_drop(text: str) -> tuple[str, str] | None:
-    """Tách chữ thả: dấu mở đầu (nếu có) và chữ cái đầu tiên."""
-    for index, char in enumerate(text):
-        if char.isalnum():
-            head, rest = text[: index + 1], text[index + 1:]
-            return (head, rest) if rest.strip() else None
-        if not (char.isspace() or char in "\"'“‘«(-–—"):
-            return None
-    return None
-
-
-def _drop_lines(text: str) -> int:
-    """Chữ hoa thả cao mấy dòng cho đoạn này, 0 là không thả."""
-    if len(text) >= DROP_TALL_CHARS:
-        return 3
-    return 2 if len(text) >= DROP_MIN_CHARS else 0
-
-
-def _drop_cap(document, letter: str, lines: int) -> None:
-    """Đoạn chứa chữ hoa thả, đúng cách Word tự làm (framePr dropCap)."""
-    paragraph = document.add_paragraph()
-    ppr = paragraph._p.get_or_add_pPr()
-    ppr.append(_el("w:keepNext"))
-    ppr.append(_el("w:framePr", dropCap="drop", lines=lines, wrap="around",
-                   vAnchor="text", hAnchor="text"))
-    height = BODY_LINE * lines
-    ppr.append(_el("w:spacing", after=0, line=int(height * 20), lineRule="exact"))
-    run = _run(paragraph, letter, font=DISPLAY_FONT, size=height * 1.22, colour=ACCENT)
-    run._r.get_or_add_rPr().append(_el("w:position", val=round(-7 * lines / 3)))
-
-
 def _pull_quote(document, quote: str) -> None:
     paragraph = document.add_paragraph()
     fmt = paragraph.paragraph_format
     fmt.alignment = WD_ALIGN_PARAGRAPH.LEFT
     fmt.line_spacing_rule = WD_LINE_SPACING.EXACTLY
     fmt.line_spacing = Pt(20)
-    fmt.space_before = Pt(14)
-    fmt.space_after = Pt(14)
+    fmt.space_before = Pt(16)
+    fmt.space_after = Pt(16)
     fmt.left_indent = fmt.right_indent = Cm(QUOTE_INDENT)
     fmt.keep_together = True
-    _border(paragraph, "top", ACCENT_HEX, 12, space=8)
+    # Chỉ kẻ dưới: điện thoại bỏ mất đường kẻ phía trên đoạn.
     _border(paragraph, "bottom", ACCENT_HEX, 12, space=8)
     _run(paragraph, f"“{quote}”", size=15, colour=ACCENT, italic=True)
 
@@ -390,11 +353,6 @@ def _body(document, paragraphs: list[str], layout: DocLayout | None, magazine: b
         if index in headings:
             _section_heading(document, headings[index])
             indent_next = False
-        lines = _drop_lines(text) if index == 0 else 0
-        drop = _split_drop(text) if lines else None
-        if drop:
-            _drop_cap(document, drop[0], lines)
-            text = drop[1]
         last = document.add_paragraph(text)
         fmt = last.paragraph_format
         fmt.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
@@ -404,38 +362,32 @@ def _body(document, paragraphs: list[str], layout: DocLayout | None, magazine: b
         if index + 1 in slots:
             _pull_quote(document, slots[index + 1])
             indent_next = False
-    if last is not None:
-        _run(last, "  ■", size=8, colour=ACCENT)          # dấu hết bài
     return last
 
 
 def _summary(document, summary: DocSummary) -> None:
     heading = document.add_paragraph("Tóm tắt ý chính", style="Heading 1")
     heading.paragraph_format.page_break_before = True
-    _border(heading, "top", ACCENT_HEX, 36, space=12)
+    # Kẻ dưới chứ không kẻ trên: điện thoại bỏ mất đường kẻ phía trên đoạn.
+    _border(heading, "bottom", ACCENT_HEX, 12, space=6)
 
     if summary.overview:
         document.add_paragraph("Tổng quan", style="Heading 3")
         box = document.add_paragraph(summary.overview)
         fmt = box.paragraph_format
+        # Không tô nền, không kẻ trái: điện thoại bỏ cả hai, còn lại một khối
+        # thụt lề lạc lõng. Chữ to và nghiêng là đủ tách khỏi phần dưới.
         fmt.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
-        fmt.line_spacing = Pt(18)
-        fmt.left_indent = Cm(0.4)
-        fmt.right_indent = Cm(0.3)
         fmt.space_after = Pt(8)
         for run in box.runs:
             run.font.size = Pt(12.5)
-        _shade(box, TINT)
-        _border(box, "left", ACCENT_HEX, 24, space=10)
-        _border(box, "top", TINT, 4, space=8)
-        _border(box, "bottom", TINT, 4, space=8)
+            run.italic = True
 
     if summary.points:
         document.add_paragraph("Các ý chính", style="Heading 3")
         for number, point in enumerate(summary.points, 1):
             item = document.add_paragraph(style=POINT_STYLE)
-            _run(item, str(number), font=DISPLAY_FONT, size=14, colour=ACCENT)
-            _run(item, "\t")
+            _run(item, f"{number}.  ", font=DISPLAY_FONT, size=12, colour=ACCENT, bold=True)
             item.add_run(point)
 
 
@@ -446,8 +398,8 @@ def render_docx(info: DocInfo, paragraphs: list[str],
                 magazine: bool = True) -> bytes:
     """Nội dung file .docx. Trả về bytes để bên gọi tự ghi cho an toàn.
 
-    ``magazine``: dàn trang kiểu tạp chí (lề rộng, chữ hoa thả, tiêu đề mục và câu
-    trích theo ``layout`` do AI đề xuất). Tắt thì ra bản đơn giản. Cả hai đều một cột.
+    ``magazine``: dàn trang kiểu tạp chí (tiêu đề mục và câu trích theo ``layout``
+    do AI đề xuất). Tắt thì ra bản đơn giản. Cả hai đều một cột.
     """
     document = Document()
     _styles(document, magazine)

@@ -252,22 +252,21 @@ gốc. Các lỗi kiểu "xin lễ" được sửa thành "sính lễ", "trả c
 ### File .docx trông thế nào
 
 Mặc định trình bày theo lối bài tạp chí. Bỏ tích **Dàn trang kiểu tạp chí** thì
-ra bản đơn giản (chữ to hơn, lề hẹp hơn, không chữ hoa thả, không câu trích,
-không chia mục). Cả hai kiểu đều một cột.
+ra bản đơn giản (chữ to hơn, không câu trích, không chia mục). Cả hai kiểu đều
+một cột.
 
 Ở bước 4, sau khi sửa chính tả, AI đọc lại cả bài để **dàn trang**: chia bài thành
 vài mục theo chủ đề và đặt cho mỗi mục một tiêu đề ngắn, rồi chọn câu trích. Chữ
 trong bài không đổi; tiêu đề mục là chữ duy nhất AI tự viết trong phần thân. Dàn
 trang hỏng thì vẫn ra file kiểu tạp chí, chỉ là không chia mục.
 
-- Trang đầu chỉ có tít lớn (Bahnschrift hẹp ngang) và một đường kẻ mảnh, không
-  dòng nguồn hay ghi chú nào khác.
-- Phần thân **một cột**, chữ Cambria, căn đều hai bên. Lề trái phải rộng 3 cm
-  để mỗi dòng chừng 75–80 chữ cái, mắt không phải lia quá xa. Đoạn đầu có **chữ
-  hoa thả** cao 3 dòng (2 dòng nếu đoạn đầu ngắn). Các đoạn sau thụt đầu dòng,
-  không cách dòng, như sách báo. Cuối bài có dấu ■.
+- Trang đầu chỉ có tít lớn và một đường kẻ mảnh, không dòng nguồn hay ghi chú
+  nào khác.
+- Phần thân **một cột**, chữ Georgia, căn đều hai bên. Đoạn đầu bài, đoạn đầu
+  mục và đoạn sau câu trích không thụt dòng; các đoạn khác thụt đầu dòng, không
+  cách dòng, như sách báo.
 - **Tiêu đề mục** chen giữa bài, hiện trong khung Navigation của Word.
-- Giữa bài có 1–2 **câu trích in to**, thụt vào hai bên. Câu trích do AI chọn nhưng phải là
+- Giữa bài có 1–2 **câu trích in to**, thụt vào hai bên, kẻ một vạch dưới. Câu trích do AI chọn nhưng phải là
   **nguyên văn** một câu trong bài: app so lại từng chữ, sai một chữ là bỏ.
   Câu trích được đặt cách xa đoạn chứa nó, để người đọc không gặp cùng một câu
   hai lần liền.
@@ -276,6 +275,12 @@ trang hỏng thì vẫn ra file kiểu tạp chí, chỉ là không chia mục.
   theo thứ tự xuất hiện. Bỏ tích *Thêm trang tóm tắt ý chính* nếu không cần.
 - Tiêu đề do AI đặt theo nội dung (tên file video thường là một dãy số). Tắt
   tóm tắt thì tiêu đề lấy từ tên file.
+- **Đọc được trên điện thoại.** Trình xem trên điện thoại (Xem nhanh của iPhone,
+  app đọc sách) chỉ hiểu một phần định dạng Word, nên file tránh những thứ nó
+  làm hỏng: chữ hoa thả (chữ cái đầu đứng riêng một dòng), đường kẻ phía trên
+  hay bên trái đoạn (mất hẳn), nền tô màu, thụt treo kèm tab (lệch dòng). Font
+  Georgia và Arial có sẵn cả trên Windows lẫn iPhone, đủ dấu tiếng Việt, nên hai
+  nơi hiện giống nhau thay vì bị đổi sang Times.
 - Tiêu đề và đề mục dùng kiểu Heading của Word, nên khung Navigation và mục lục
   tự động nhận ra.
 - Word **không gạch chân xanh đỏ**: tài liệu đánh dấu tiếng Việt và tắt hiển

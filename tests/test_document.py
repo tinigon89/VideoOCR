@@ -1,6 +1,7 @@
 """File .docx dựng ra mở được và đúng bố cục."""
 
 import io
+import re
 
 from docx import Document
 
@@ -31,7 +32,7 @@ def test_title_meta_and_body_in_order():
     assert paragraphs[0] == "Vòng luẩn quẩn"
     assert document.paragraphs[0].style.name == "Title"
     assert paragraphs[1] == "Đoạn một."
-    assert paragraphs[2].startswith("Đoạn hai.")      # kèm dấu hết bài
+    assert paragraphs[2] == "Đoạn hai."
 
 
 def test_no_kicker_meta_or_ai_notes():
@@ -57,8 +58,8 @@ def test_summary_page_comes_last():
     assert document.paragraphs[start].paragraph_format.page_break_before
     assert "Tổng quan ngắn." in paragraphs[start:]
     points = [p.text for p in document.paragraphs[start:] if p.style.name == POINT_STYLE]
-    assert points == ["1\tÝ một.", "2\tÝ hai."]
-    assert paragraphs[-1] == "2\tÝ hai."
+    assert points == ["1.  Ý một.", "2.  Ý hai."]
+    assert paragraphs[-1] == "2.  Ý hai."
 
 
 def test_body_is_marked_vietnamese():
@@ -82,13 +83,13 @@ def test_equal_side_margins():
     assert section.left_margin == section.right_margin
 
 
-def test_magazine_body_is_one_column_with_wide_margins():
+def test_magazine_body_is_one_column():
     document = build()
     assert len(document.sections) == 1
     assert 'w:num="2"' not in document.element.xml
     section = document.sections[0]
     measure = section.page_width - section.left_margin - section.right_margin
-    assert Cm(14) <= measure <= Cm(16)
+    assert Cm(16) <= measure <= Cm(17)
 
 
 def test_page_number_in_footer():
@@ -100,27 +101,21 @@ LONG = ("Tiền của đàn ông đều dùng để nuôi phụ nữ, tiền c�
         "ông chủ, đó là sự thật vì sao người nghèo khó đổi đời.")
 
 
-def test_long_opening_paragraph_gets_drop_cap():
-    document = build(body=(LONG, "Đoạn hai."))
-    drop = document.paragraphs[1]
-    assert drop.text == "T"
-    assert drop._p.pPr.find(qn("w:framePr")).get(qn("w:dropCap")) == "drop"
-    assert document.paragraphs[2].text == LONG[1:]
-
-
-def test_drop_cap_height_follows_paragraph_length():
-    def lines(text):
-        frame = build(body=(text, "Đoạn hai.")).element.find(".//" + qn("w:framePr"))
-        return None if frame is None else frame.get(qn("w:lines"))
-
-    assert lines(LONG) == "2"           # chừng hai dòng chữ: thả 2 dòng
-    assert lines(LONG + " " + LONG) == "3"
-    assert lines("Một câu ngắn chưa tới một dòng chữ.") is None
-
-
-def test_short_opening_paragraph_has_no_drop_cap():
-    xml = build().element.xml
-    assert "w:dropCap" not in xml
+def test_phone_safe_formatting():
+    """Trình xem trên điện thoại bỏ chữ hoa thả, kẻ trên/trái, nền tô và tab thụt treo."""
+    summary = DocSummary(title="T", overview="Tổng quan.", points=["Ý một.", "Ý hai."])
+    body = [LONG] + [f"Đoạn số {n} đủ dài để làm câu trích giữa bài." for n in range(2, 9)]
+    document = build(summary, body=body,
+                     layout=DocLayout(headings={3: "Mục"}, quotes=["Đoạn số 6 đủ dài để làm câu trích giữa bài."]))
+    xml = document.element.xml
+    for tag in ("w:framePr", "w:top ", "w:left ", "w:shd", "w:tab "):
+        assert f"<{tag}" not in xml, tag
+    assert "■" not in xml
+    used = ("Normal", "Title", "Heading 1", "Heading 2", "Heading 3", "Footer")
+    fonts = {f for name in used
+             for f in re.findall(r'w:ascii="([^"]+)"', document.styles[name].element.xml)}
+    assert fonts == {"Georgia", "Arial"}
+    assert texts(document)[1] == LONG               # chữ cái đầu không bị tách ra
 
 
 def test_pull_quotes_are_placed_between_paragraphs():

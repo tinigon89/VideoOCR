@@ -191,7 +191,7 @@ class Settings:
     # Chế độ văn bản: chép lời ra .txt, nhờ Gemini biên tập rồi xuất .docx.
     doc_language: str | None = "vi"
     doc_summary: bool = True          # thêm trang tóm tắt ý chính ở cuối
-    # Dàn trang kiểu tạp chí: AI chia mục và chọn câu trích, có chữ hoa thả.
+    # Dàn trang kiểu tạp chí: AI chia mục và chọn câu trích.
     # Tắt = bản đơn giản. Cả hai đều một cột.
     doc_magazine: bool = True
     # Ghi chú cho người biên tập: tên riêng, thuật ngữ hay bị nhận dạng sai...
