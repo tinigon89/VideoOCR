@@ -18,7 +18,10 @@ trang riêng, để trang chế độ không phải gập mở khung nào cho v�
 
 from __future__ import annotations
 
+import os
 import queue
+import subprocess
+import sys
 import threading
 import time
 import tkinter as tk
@@ -53,6 +56,7 @@ SIDEBAR_WIDTH = 232
 PROGRESS_WIDTH = 296
 
 TODO = "Chưa có"
+FROM_DOCX = "Dùng .docx"
 HAVE = "Đã có"
 GONE = "Đã xoá"
 NONE = "—"      # chưa từng có, hoặc phụ đề do nơi khác làm
@@ -292,6 +296,18 @@ class Ring(tk.Canvas):
 
 
 # ===== cửa sổ chính =========================================================
+
+
+def _open_path(path: Path, select: bool = False) -> None:
+    """Mở file bằng chương trình mặc định, hoặc mở thư mục (chọn sẵn file)."""
+    if sys.platform == "win32":
+        if select:
+            subprocess.Popen(["explorer", "/select,", str(path)])
+        else:
+            os.startfile(str(path))       # noqa: S606 - mở file của chính người dùng
+    else:  # pragma: no cover - app chạy trên Windows
+        target = path.parent if select else path
+        subprocess.Popen(["open" if sys.platform == "darwin" else "xdg-open", str(target)])
 
 class App(ttk.Frame):
     def __init__(self, master: tk.Tk) -> None:
@@ -563,14 +579,17 @@ class App(ttk.Frame):
         self.tree.bind("<ButtonPress-1>", self._drag_start)
         self.tree.bind("<B1-Motion>", self._drag_move)
         self.tree.bind("<ButtonRelease-1>", self._drag_end)
+        self.tree.bind("<Double-1>", self._on_double_click)
 
         tools = ttk.Frame(frame, style="OnCard.TFrame")
         tools.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(8, 0))
         tools.columnconfigure(0, weight=1)
-        ttk.Label(tools, style="CardHint.TLabel", text=(
-            "Tích ô đầu dòng để chọn video cần làm. Kéo dòng để đổi thứ tự làm."
-        )).grid(row=0, column=0, sticky="w")
+        self.var_hint = tk.StringVar()
+        hint = ttk.Label(tools, style="CardHint.TLabel", textvariable=self.var_hint)
+        hint.grid(row=0, column=0, sticky="w")
         for column, (text, command) in enumerate((
+            ("Mở file", self._open_output),
+            ("Mở thư mục", self._open_folder),
             ("↑ Lên", lambda: self._nudge(-1)),
             ("↓ Xuống", lambda: self._nudge(1)),
             ("Sắp lại theo tên", self._reset_order),
@@ -579,7 +598,7 @@ class App(ttk.Frame):
                        command=command).grid(row=0, column=column)
         self.btn_merge = ttk.Button(tools, text="Gộp video…", style="Quiet.TButton",
                                     command=self._merge_videos)
-        self.btn_merge.grid(row=0, column=4)
+        self.btn_merge.grid(row=0, column=6)
 
     def _build_log(self, parent) -> None:
         frame = self._card(parent, padding=(14, 8, 12, 12))
@@ -935,6 +954,9 @@ class App(ttk.Frame):
         self.tree.heading("a", text=title_a)
         self.tree.heading("b", text=title_b)
         self.btn_start.configure(text=START_LABEL[self.mode])
+        self.var_hint.set(
+            "Tích ô để chọn file, kéo dòng để đổi thứ tự." if self.mode == "docx" else
+            "Tích ô để chọn video, kéo dòng để đổi thứ tự.")
         self._refresh_steps()
         self._render_tree()
 
@@ -964,7 +986,8 @@ class App(ttk.Frame):
 
         def work() -> None:
             try:
-                self.scan_results.put((token, scan_entries(Path(folder), recursive=recursive)))
+                self.scan_results.put((token, scan_entries(Path(folder), recursive=recursive,
+                                                           documents=True)))
             except Exception as exc:
                 self.scan_results.put((token, exc))
 
@@ -983,11 +1006,16 @@ class App(ttk.Frame):
             self.var_summary.set(f"Không quét được: {result}")
             return
 
+        seen = set(self.order)
         self.entries = result
         self.by_path = {str(e.video): e for e in result}
         self.meter_mode = "folder"
         self.order = [str(e.video) for e in result]
         self.unpicked &= set(self.order)
+        # File văn bản lẻ mới thấy lần đầu thì chưa tích: thư mục có thể lẫn tài
+        # liệu khác không liên quan, đừng gửi nhầm cho AI.
+        self.unpicked |= {str(e.video) for e in result
+                          if e.kind != "video" and str(e.video) not in seen}
         for entry in result:
             self._state_from_disk(entry)
         self._render_tree()
@@ -1009,6 +1037,8 @@ class App(ttk.Frame):
         else:
             cells["stt"] = (TODO, "todo")
         cells["txt"] = (HAVE, "have") if has_txt else (TODO, "todo")
+        if entry.kind == "docx":
+            cells["txt"] = (FROM_DOCX, "have")      # không cần .txt: lấy chữ từ chính file
         cells["docx"] = (HAVE, "have") if has_docx else (TODO, "todo")
         self.finished["srt"][key] = has_srt
         self.finished["docx"][key] = has_docx
@@ -1039,9 +1069,17 @@ class App(ttk.Frame):
     def _is_done(self, key: str, mode: str | None = None) -> bool:
         return self.finished[mode or self.mode].get(key, False)
 
+    def _in_mode(self, key: str) -> bool:
+        """File văn bản lẻ chỉ thuộc chế độ văn bản."""
+        entry = self.by_path.get(key)
+        return entry is not None and (self.mode == "docx" or entry.kind == "video")
+
+    def _mode_keys(self) -> list[str]:
+        return [key for key in self.order if self._in_mode(key)]
+
     def _visible_keys(self) -> list[str]:
         only_todo = self.var_only_todo.get()
-        return [key for key in self.order if not (only_todo and self._is_done(key))]
+        return [key for key in self._mode_keys() if not (only_todo and self._is_done(key))]
 
     def _render_tree(self) -> None:
         selected = self.tree.selection()
@@ -1073,8 +1111,9 @@ class App(ttk.Frame):
         self.var_empty_title.set("Chưa có video nào")
         if not self.var_dir.get().strip():
             self.var_empty.set("Chọn thư mục chứa video để bắt đầu.")
-        elif not self.entries:
-            self.var_empty.set("Thư mục này không có file video nào.")
+        elif not self._mode_keys():
+            self.var_empty.set("Thư mục này không có file video nào." if self.mode == "srt"
+                               else "Thư mục này không có video, .txt hay .docx nào.")
         else:
             self.var_empty_title.set("Đã xong hết")
             self.var_empty.set("Mọi video đều đã có phụ đề." if self.mode == "srt"
@@ -1082,21 +1121,23 @@ class App(ttk.Frame):
         self.empty.place(relx=0.5, rely=0.5, anchor="center")
 
     def _update_summary(self) -> None:
-        if not self.entries:
+        keys = self._mode_keys()
+        if not keys:
             if self.var_dir.get().strip():
                 self.var_summary.set("Không có video nào trong thư mục")
             self._update_meter()
             return
 
-        total = len(self.entries)
-        size = format_size(sum(e.size for e in self.entries))
-        keys = [str(e.video) for e in self.entries]
+        total = len(keys)
+        size = format_size(sum(self.by_path[key].size for key in keys))
+        texts = sum(1 for key in keys if self.by_path[key].kind != "video")
         done = sum(1 for key in keys if self._is_done(key))
         middle = "stt" if self.mode == "srt" else "txt"
         waiting = sum(1 for key in keys
                       if not self._is_done(key) and self._cell(key, middle)[0] == HAVE)
 
-        text = f"{total} video ({size}): {done} xong, {total - done} chưa"
+        noun = f"{total - texts} video" + (f", {texts} file văn bản" if texts else "")
+        text = f"{noun} ({size}): {done} xong, {total - done} chưa"
         if waiting:
             text += (f", {waiting} chờ dịch" if self.mode == "srt"
                      else f", {waiting} đã có .txt")
@@ -1191,9 +1232,55 @@ class App(ttk.Frame):
         self._render_tree()
 
     def merge_order(self) -> list[Path]:
-        """Video đã tích, theo thứ tự đang hiện trên bảng: thứ tự làm và nối."""
-        return [self.by_path[key].video for key in self.order
-                if key in self.by_path and key not in self.unpicked]
+        """File đã tích của chế độ đang mở, theo thứ tự đang hiện trên bảng."""
+        return [self.by_path[key].video for key in self._mode_keys()
+                if key not in self.unpicked]
+
+    # ----- mở file kết quả ------------------------------------------------
+
+    def _current_key(self) -> str | None:
+        selected = self.tree.selection()
+        return selected[0] if selected else (self.tree.focus() or None)
+
+    def _output_of(self, key: str) -> Path | None:
+        entry = self.by_path.get(key)
+        if entry is None:
+            return None
+        return entry.srt if self.mode == "srt" else entry.docx
+
+    def _open_output(self, key: str | None = None) -> None:
+        """Mở file kết quả của dòng đang chọn: .srt hay .docx tuỳ chế độ."""
+        key = key or self._current_key()
+        output = self._output_of(key) if key else None
+        if output is None:
+            messagebox.showinfo("Chưa chọn dòng", "Bấm chọn một dòng trong bảng trước.")
+            return
+        if not has_subtitle(output):
+            messagebox.showinfo("Chưa có file", f"Chưa có {output.name}. Chạy xong rồi mở.")
+            return
+        _open_path(output)
+
+    def _open_folder(self) -> None:
+        """Mở thư mục chứa kết quả, chọn sẵn file của dòng đang chọn."""
+        key = self._current_key()
+        output = self._output_of(key) if key else None
+        if output is not None:
+            target = output if has_subtitle(output) else self.by_path[key].video
+            _open_path(target, select=True)
+            return
+        folder = Path(self.var_dir.get().strip())
+        if not folder.is_dir():
+            messagebox.showinfo("Chưa chọn thư mục", "Chọn thư mục ở trên trước.")
+            return
+        _open_path(folder)
+
+    def _on_double_click(self, event) -> None:
+        # Bấm đúp vào ô tích chỉ là bấm hai lần ô tích, không mở file.
+        if self.tree.identify_column(event.x) == "#0":
+            return
+        key = self.tree.identify_row(event.y)
+        if key:
+            self._open_output(key)
 
     # ----- chọn video cần làm ---------------------------------------------
 
@@ -1208,12 +1295,13 @@ class App(ttk.Frame):
         self._update_summary()
 
     def _toggle_all(self) -> None:
-        if self._running() or not self.order:
+        keys = set(self._mode_keys())
+        if self._running() or not keys:
             return
-        if self.unpicked:
-            self.unpicked.clear()
+        if keys & self.unpicked:
+            self.unpicked -= keys
         else:
-            self.unpicked = set(self.order)
+            self.unpicked |= keys
         for position, key in enumerate(self.tree.get_children()):
             image, _ = self._row_look(key, position)
             self.tree.item(key, image=image)
@@ -1221,7 +1309,8 @@ class App(ttk.Frame):
         self._update_summary()
 
     def _update_heading_mark(self) -> None:
-        self.tree.heading("#0", image=self.heading_marks[not self.unpicked])
+        all_picked = not (set(self._mode_keys()) & self.unpicked)
+        self.tree.heading("#0", image=self.heading_marks[all_picked])
 
     # ----- API key --------------------------------------------------------
 
@@ -1445,8 +1534,9 @@ class App(ttk.Frame):
         text, level = model_advice(dict(LANGUAGES).get(self.var_doc_language.get()), model)
         if level != "warn":
             text = ("Ra hai file cạnh video: .txt (chép lời thô) và .docx (đã biên tập). "
-                    "AI không được thêm nội dung; phần nào lệch nhiều so với bản gốc sẽ "
-                    "giữ nguyên bản chép lời.")
+                    "File .txt, .docx không có video đi kèm cũng nằm trong bảng, chưa tích: "
+                    ".txt được biên tập như bản chép lời; .docx chỉ tóm tắt và dàn trang "
+                    "lại, ghi ra bản “(dàn trang)”, không đè bản gốc.")
         if not has_keys:
             text, level = ("Cần API key Gemini để biên tập. Thêm ở trang Mô hình AI, hoặc "
                            "chọn LLM trên máy.", "warn")
@@ -1523,7 +1613,7 @@ class App(ttk.Frame):
         """
         videos = self.merge_order()
         if not videos:
-            messagebox.showinfo("Chưa chọn video", "Tích ít nhất một video trong danh sách.")
+            messagebox.showinfo("Chưa chọn file", "Tích ít nhất một dòng trong danh sách.")
             return
         settings = self._collect_settings()
         settings.save()
@@ -1580,7 +1670,7 @@ class App(ttk.Frame):
         if self._running() or not self._folder_ready():
             return
 
-        videos = self.merge_order()
+        videos = [v for v in self.merge_order() if self.by_path[str(v)].kind == "video"]
         if len(videos) < 2:
             messagebox.showinfo("Chưa đủ video",
                                 "Cần tích ít nhất hai video trong danh sách mới gộp được.")
@@ -1689,12 +1779,13 @@ class App(ttk.Frame):
         tiles = self.tiles
 
         if mode == "folder":
-            total = len(self.entries)
-            done = sum(1 for e in self.entries if self._is_done(str(e.video)))
-            noun = "phụ đề" if self.mode == "srt" else "tài liệu"
+            keys = self._mode_keys()
+            total = len(keys)
+            done = sum(1 for key in keys if self._is_done(key))
+            noun = "video có phụ đề" if self.mode == "srt" else "file có tài liệu"
             if total:
                 self.ring.show(done / total, f"{round(done / total * 100)}%",
-                               f"{done} / {total} video có {noun}")
+                               f"{done} / {total} {noun}")
             else:
                 self.ring.show(0.0, "—", "chưa có video")
             for key in tiles:

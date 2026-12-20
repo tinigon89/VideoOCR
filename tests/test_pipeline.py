@@ -1,8 +1,10 @@
 """Kiểm tra luồng điều phối bằng transcriber giả - không cần GPU, không cần ffmpeg."""
 
+import io
 import threading
 
 import pytest
+from docx import Document
 
 from videoocr import pipeline
 from videoocr.config import DEFAULT_ZH_PROMPT, Settings
@@ -709,3 +711,54 @@ class TestChosenVideos:
         summary = pipeline.run_documents(doc_settings(folder),
                                          videos=[folder / "mat.mp4", folder / "phim1.mp4"])
         assert [p.name for p in summary.done] == ["phim1.mp4"]
+
+
+@pytest.fixture
+def text_folder(tmp_path):
+    """Một video kèm .txt/.docx của nó, cùng hai file văn bản lẻ."""
+    from videoocr.document import DocInfo, render_docx
+    (tmp_path / "phim.mp4").write_bytes(b"x")
+    (tmp_path / "ghi chep.txt").write_text("câu một.\ncâu hai.\n", encoding="utf-8")
+    (tmp_path / "bai viet.docx").write_bytes(render_docx(
+        DocInfo(title="Tiêu đề cũ", source="x"), ["Đoạn một của bài.", "Đoạn hai của bài."]))
+    (tmp_path / "bai viet (dàn trang).docx").write_bytes(b"x")
+    return tmp_path
+
+
+class TestTextSources:
+    """File .txt/.docx lẻ: không nhận dạng; .docx chỉ tóm tắt và dàn trang lại."""
+
+    def settings(self, folder, **overrides):
+        settings = Settings(input_dir=str(folder), gemini_keys=["k1"], doc_language="vi")
+        for key, value in overrides.items():
+            setattr(settings, key, value)
+        return settings
+
+    def test_text_files_skip_transcription(self, text_folder, stub_editor, monkeypatch):
+        def no_model(*a, **k):
+            raise AssertionError("không được nạp model nhận dạng")
+        monkeypatch.setattr(pipeline, "_load_transcriber", no_model)
+        chosen = [text_folder / "ghi chep.txt", text_folder / "bai viet.docx"]
+        summary = pipeline.run_documents(self.settings(text_folder, overwrite=True), videos=chosen)
+        assert summary.done == chosen
+        editor = stub_editor["instance"]
+        assert editor.seen == [["câu một.", "câu hai."]]       # chỉ .txt qua bước biên tập
+        out = Document(io.BytesIO((text_folder / "bai viet (dàn trang).docx").read_bytes()))
+        texts = [p.text for p in out.paragraphs]
+        assert "Đoạn một của bài." in texts and "Tóm tắt ý chính" in texts
+        assert (text_folder / "bai viet.docx").read_bytes()                 # bản gốc còn nguyên
+        assert (text_folder / "ghi chep.docx").exists()
+
+    def test_existing_output_is_skipped_without_overwrite(self, text_folder, stub_editor):
+        summary = pipeline.run_documents(self.settings(text_folder),
+                                         videos=[text_folder / "bai viet.docx"])
+        assert summary.skipped == [text_folder / "bai viet.docx"] and not summary.done
+
+    def test_folder_run_without_list_takes_videos_only(self, text_folder, stub_editor):
+        videos = pipeline._videos(text_folder, self.settings(text_folder), None)
+        assert [v.name for v in videos] == ["phim.mp4"]
+
+    def test_subtitle_mode_ignores_text_files(self, text_folder):
+        chosen = [text_folder / "phim.mp4", text_folder / "ghi chep.txt"]
+        videos = pipeline._videos(text_folder, self.settings(text_folder), chosen)
+        assert videos == [text_folder / "phim.mp4"]

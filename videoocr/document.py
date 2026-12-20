@@ -53,6 +53,7 @@ QUOTE_INDENT = 1.0                       # câu trích thụt vào hai bên
 QUOTE_MIN_PARAGRAPHS = 4
 
 POINT_STYLE = "Key Point"
+SUMMARY_HEADING = "Tóm tắt ý chính"
 
 
 @dataclass
@@ -362,7 +363,7 @@ def _body(document, paragraphs: list[str], layout: DocLayout | None, magazine: b
 
 
 def _summary(document, summary: DocSummary) -> None:
-    heading = document.add_paragraph("Tóm tắt ý chính", style="Heading 1")
+    heading = document.add_paragraph(SUMMARY_HEADING, style="Heading 1")
     heading.paragraph_format.page_break_before = True
     # Kẻ dưới chứ không kẻ trên: điện thoại bỏ mất đường kẻ phía trên đoạn.
     _border(heading, "bottom", ACCENT_HEX, 12, space=6)
@@ -418,6 +419,47 @@ def render_docx(info: DocInfo, paragraphs: list[str],
     buffer = io.BytesIO()
     document.save(buffer)
     return buffer.getvalue()
+
+
+def _is_pull_quote(paragraph) -> bool:
+    """Câu trích in to do chính app dàn trang: có kẻ viền, thụt hai bên, chữ nghiêng."""
+    ppr = paragraph._p.pPr
+    runs = [run for run in paragraph.runs if run.text.strip()]
+    return (ppr is not None and ppr.find(qn("w:pBdr")) is not None
+            and paragraph.paragraph_format.left_indent is not None
+            and bool(runs) and all(run.italic for run in runs))
+
+
+def read_docx(path: Path) -> tuple[str, list[str]]:
+    """Tiêu đề và các đoạn thân bài của một file .docx, để tóm tắt và dàn trang lại.
+
+    Bỏ những gì sẽ làm lại: đề mục cũ, câu trích, trang tóm tắt của chính app.
+    Chữ hoa thả của bản cũ (một chữ cái nằm riêng trong khung) được nối lại vào
+    đoạn sau nó.
+    """
+    document = Document(str(path))
+    title = ""
+    body: list[str] = []
+    carry = ""
+    for paragraph in document.paragraphs:
+        text = " ".join(paragraph.text.split())
+        ppr = paragraph._p.pPr
+        if ppr is not None and ppr.find(qn("w:framePr")) is not None:
+            carry += text
+            continue
+        if not text:
+            continue
+        style = paragraph.style.name if paragraph.style is not None else ""
+        if style == "Title":
+            title = title or text
+            continue
+        if style == "Heading 1" and text == SUMMARY_HEADING:
+            break
+        if style.startswith("Heading") or _is_pull_quote(paragraph):
+            continue
+        body.append((carry + text).removesuffix("■").strip())
+        carry = ""
+    return title, body
 
 
 def title_from_filename(video: Path) -> str:

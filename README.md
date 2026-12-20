@@ -99,6 +99,12 @@ App làm **đúng thứ tự đang hiện trong bảng**, từ trên xuống. K�
 nút **↑ Lên / ↓ Xuống**, để đưa video cần gấp lên đầu. Nút **Sắp lại theo tên**
 trả về thứ tự mặc định. Gộp video cũng chỉ nối những video đang được tích.
 
+### Mở file kết quả
+
+Chọn một dòng rồi bấm **Mở file** để mở kết quả của dòng đó (`.srt` ở chế độ Phụ
+đề, `.docx` ở chế độ Văn bản), hoặc bấm đúp vào dòng. **Mở thư mục** mở Explorer
+và chọn sẵn file đó; chưa chọn dòng nào thì mở thư mục đang làm.
+
 ### Bố cục
 
 Mỗi chế độ chỉ có một thẻ tuỳ chọn ngắn phía trên bảng: ngôn ngữ nói và vài ô
@@ -304,6 +310,24 @@ nghe sai (mỗi dòng một mục). AI sẽ theo đó mà viết cho đúng.
 Nếu bước AI hỏng giữa chừng (hết hạn mức, mất mạng), file `.txt` vẫn còn. Chạy lại
 là app biên tập tiếp mà không nhận dạng lại.
 
+### Làm từ file .txt hoặc .docx có sẵn
+
+Ở chế độ Văn bản, file `.txt` và `.docx` **không có video đi kèm** cũng hiện trong
+bảng, xếp sau các video. Chúng bỏ hẳn bước nhận dạng giọng nói:
+
+- **`.txt`**: coi như bản chép lời, AI biên tập, tóm tắt và dàn trang rồi ghi
+  `.docx` cùng tên. Đọc được cả file lưu bằng UTF-16 hay bảng mã Windows tiếng
+  Việt; cả bài dồn vào một dòng cũng được, app tự cắt ở dấu chấm.
+- **`.docx`**: coi như đã biên tập xong, nên chữ trong bài giữ nguyên. AI chỉ
+  **tóm tắt và dàn trang lại**, ghi ra `tên (dàn trang).docx` cạnh bản gốc; bản
+  gốc không bị đè. Đề mục, câu trích và trang tóm tắt cũ (nếu file do app này
+  làm) được bỏ đi để làm lại cho chuẩn.
+
+Những file này **mặc định chưa tích**, vì thư mục có thể lẫn tài liệu khác không
+liên quan; tích những file cần làm rồi bấm **Tạo tài liệu**. Không tính các file
+`.txt`/`.docx` cạnh video (đó là kết quả của chính video ấy), `.docx` có `.txt`
+cùng tên, và các bản `(dàn trang)`. Chạy bằng dòng lệnh thì vẫn chỉ lấy video.
+
 ### Vì sao không dùng câu mồi cho tiếng Việt
 
 Lúc thử với video mẫu, đưa một câu mồi kiểu "Đây là bài nói tiếng Việt, có dấu câu"
@@ -451,7 +475,7 @@ Security (Virus & threat protection → Manage settings → Exclusions) sẽ d�
 ```
 videoocr/
   config.py       Cấu hình, danh sách ngôn ngữ/model, lưu lựa chọn người dùng
-  scanner.py      Quét thư mục, quyết định video nào cần làm
+  scanner.py      Quét thư mục, quyết định video và file văn bản nào cần làm
   audio.py        Gọi ffmpeg tách audio ra WAV 16kHz mono
   gpu.py          Dò card, driver, nạp DLL CUDA cài qua pip
   transcriber.py  Bọc faster-whisper, nạp model một lần cho cả loạt
@@ -463,7 +487,7 @@ videoocr/
   transcript.py   Nối khối phụ đề thành từng câu cho file .txt
   localllm.py     Gọi LLM trên máy (LM Studio, Ollama) qua API kiểu OpenAI
   editor.py       Nhờ AI biên tập, đo độ trung thành, tóm tắt ý chính
-  document.py     Dựng file .docx bằng python-docx
+  document.py     Dựng file .docx bằng python-docx, đọc lại .docx có sẵn
   merger.py       Gộp nhiều video thành một file bằng ffmpeg
   theme.py        Bảng màu, font, kiểu widget
   gui.py          Cửa sổ tkinter

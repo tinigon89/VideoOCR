@@ -14,14 +14,15 @@ from pathlib import Path
 from . import audio as audio_mod
 from . import chinese, cleaner, gpu, transcript
 from .config import DEFAULT_ZH_PROMPT, Settings, resolve_model_dir
-from .document import DocInfo, render_docx, title_from_filename
+from .document import DocInfo, read_docx, render_docx, title_from_filename
 from .editor import DocumentEditor
 from .scanner import (
     DocJob,
     Job,
-    docx_path_for,
+    doc_job_for,
     find_videos,
     has_subtitle,
+    kind_of,
     plan_documents,
     plan_jobs,
     stt_path_for,
@@ -304,15 +305,19 @@ def _translate_srt(
     return len(cues)
 
 
-def _videos(root: Path, settings: Settings, chosen: list[Path] | None) -> list[Path]:
+def _videos(root: Path, settings: Settings, chosen: list[Path] | None,
+            documents: bool = False) -> list[Path]:
     """Video cần xét, theo đúng thứ tự sẽ làm.
 
     ``chosen``: danh sách người dùng tích trên bảng, theo thứ tự đang hiện ở đó.
-    Không truyền thì quét cả thư mục, xếp theo tên.
+    Không truyền thì quét cả thư mục, xếp theo tên - chỉ lấy video, vì file văn
+    bản lẻ trong thư mục chưa chắc là thứ người dùng muốn gửi cho AI.
+    ``documents``: nhận cả file .txt/.docx lẻ trong ``chosen`` (chế độ văn bản).
     """
     if chosen is None:
         return find_videos(root, recursive=settings.recursive)
-    return [Path(v) for v in chosen if Path(v).is_file()]
+    paths = [Path(v) for v in chosen if Path(v).is_file()]
+    return [p for p in paths if documents or kind_of(p) == "video"]
 
 
 def run(
@@ -694,8 +699,13 @@ def _make_document(
     cancel: threading.Event,
     index: int,
     start: float,
+    paragraphs: list[str] | None = None,
+    title_hint: str = "",
 ) -> int:
     """Biên tập bản chép lời, tóm tắt, dàn trang, rồi ghi .docx. Trả về số đoạn văn.
+
+    ``paragraphs``: bài đã biên tập sẵn (lấy từ file .docx) - bỏ bước biên tập,
+    chỉ tóm tắt và dàn trang lại. ``title_hint``: tiêu đề cũ, dùng khi không tóm tắt.
 
     ``start`` là phần tiến độ của file đã dùng cho bước nhận dạng; phần còn lại
     chia cho biên tập và tóm tắt.
@@ -725,12 +735,17 @@ def _make_document(
         else:
             stage("edit", "AI đang dàn trang: chia mục, chọn câu trích…")
 
-    stage("edit", f"AI đang biên tập {len(lines)} câu…")
-    paragraphs, summary, layout = editor.edit_full(
-        lines, summary=want_summary, layout=want_layout, log=log,
-        should_cancel=cancel.is_set,
-        on_progress=lambda done, total: progress(0.75 * done / total),
-        on_extras=before_extras)
+    if paragraphs is not None:
+        stage("edit", f"Lấy {len(paragraphs)} đoạn từ {job.video.name}, bỏ qua bước biên tập.")
+        summary, layout = editor.complete(paragraphs, want_summary, want_layout, log=log,
+                                          on_extras=before_extras)
+    else:
+        stage("edit", f"AI đang biên tập {len(lines)} câu…")
+        paragraphs, summary, layout = editor.edit_full(
+            lines, summary=want_summary, layout=want_layout, log=log,
+            should_cancel=cancel.is_set,
+            on_progress=lambda done, total: progress(0.75 * done / total),
+            on_extras=before_extras)
     if cancel.is_set():
         raise Cancelled()
     if not paragraphs:
@@ -743,8 +758,8 @@ def _make_document(
 
     stage("docx", f"Đang ghi {job.docx.name}…")
     title = (summary.title if summary and summary.title
-             else title_from_filename(job.video))
-    duration = audio_mod.probe_duration(job.video)
+             else title_hint or title_from_filename(job.video))
+    duration = audio_mod.probe_duration(job.video) if kind_of(job.video) == "video" else 0
     info = DocInfo(
         title=title,
         source=job.video.name,
@@ -780,16 +795,18 @@ def run_documents(
     if not root.is_dir():
         raise NotADirectoryError(f"Không tìm thấy thư mục: {root}")
 
-    videos = _videos(root, settings, videos)
+    videos = _videos(root, settings, videos, documents=True)
+    texts = sum(1 for v in videos if kind_of(v) != "video")
+    found = f"{len(videos) - texts} video" + (f", {texts} file văn bản" if texts else "")
     if from_text:
-        todo = [DocJob(video=v, txt=txt_path_for(v), docx=docx_path_for(v),
-                       needs_transcribe=False)
-                for v in videos if has_subtitle(txt_path_for(v))]
+        # File văn bản lẻ không cần nhận dạng, nên luôn làm lại được.
+        todo = [doc_job_for(v) for v in videos
+                if kind_of(v) != "video" or has_subtitle(txt_path_for(v))]
         skipped: list[Path] = []
         scan_message = f"{len(todo)} bản chép lời .txt sẽ được biên tập lại."
     else:
         todo, skipped = plan_documents(videos, overwrite=settings.overwrite)
-        scan_message = (f"Tìm thấy {len(videos)} video: {len(todo)} cần làm, "
+        scan_message = (f"Tìm thấy {found}: {len(todo)} cần làm, "
                         f"{len(skipped)} bỏ qua vì đã có .docx.")
     summary.skipped.extend(skipped)
     emit(Event(kind="scan", total=len(todo), mode="docx", stage="scan",
@@ -851,6 +868,12 @@ def run_documents(
                     _write_text(transcript.render_txt(lines), job.txt,
                                 transcript.TXT_ENCODING)
                     start = 0.6
+                elif job.source_docx is not None:
+                    title_hint, paragraphs = read_docx(job.source_docx)
+                    if not paragraphs:
+                        raise RuntimeError(f"{job.source_docx.name} không có đoạn văn nào.")
+                    lines = paragraphs
+                    start = 0.0
                 else:
                     lines = transcript.read_txt(job.txt)
                     if not lines:
@@ -869,8 +892,13 @@ def run_documents(
                 continue
 
             try:
-                count = _make_document(job, lines, editor, settings, emit, cancel,
-                                       number, start)
+                if job.source_docx is not None:
+                    count = _make_document(job, lines, editor, settings, emit, cancel,
+                                           number, start, paragraphs=paragraphs,
+                                           title_hint=title_hint)
+                else:
+                    count = _make_document(job, lines, editor, settings, emit, cancel,
+                                           number, start)
             except Cancelled:
                 summary.cancelled = True
                 break
@@ -881,16 +909,21 @@ def run_documents(
                 emit(Event(kind="file_done", index=number, total=len(todo), path=job.video,
                            level="error", mode="docx", stage="edit", cues=len(lines),
                            translated="failed",
-                           message=f"{job.txt.name} đã có, nhưng chưa tạo được "
-                                   f"{job.docx.name}: {exc}"))
+                           message=(f"Chưa tạo được {job.docx.name}: {exc}"
+                                    if job.source_docx is not None else
+                                    f"{job.txt.name} đã có, nhưng chưa tạo được "
+                                    f"{job.docx.name}: {exc}")))
                 continue
 
             summary.done.append(job.video)
             emit(Event(kind="file_done", index=number, total=len(todo), path=job.video,
                        level="success", mode="docx", stage="docx", cues=count,
                        translated="done", message=(
-                           f"{job.docx.name} - {len(lines)} câu thành {count} đoạn · "
-                           f"{_elapsed(file_started)}")))
+                           f"{job.docx.name} - " + (
+                               f"{count} đoạn, đã tóm tắt và dàn trang lại"
+                               if job.source_docx is not None
+                               else f"{len(lines)} câu thành {count} đoạn")
+                           + f" · {_elapsed(file_started)}")))
     finally:
         for future in pending.values():
             future.cancel()

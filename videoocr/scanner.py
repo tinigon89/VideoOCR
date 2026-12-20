@@ -12,6 +12,13 @@ Chế độ văn bản có sơ đồ riêng:
 
 * ``phim.txt`` - bản chép lời thô, mỗi dòng một câu, đúng như máy nghe được.
 * ``phim.docx`` - bản đã qua AI biên tập, chia đoạn, kèm trang tóm tắt.
+
+Chế độ văn bản còn nhận file văn bản lẻ, không có video đi kèm - bỏ hẳn bước
+nhận dạng:
+
+* ``bai.txt`` - AI biên tập, tóm tắt, dàn trang rồi ghi ``bai.docx``.
+* ``bai.docx`` - đã là văn bản biên tập xong; AI chỉ tóm tắt và dàn trang lại,
+  ghi ra ``bai (dàn trang).docx`` cho khỏi đè lên bản gốc.
 """
 
 from __future__ import annotations
@@ -31,14 +38,24 @@ class Job:
     needs_transcribe: bool = True
 
 
+# Tài liệu ghi ra khi đầu vào là một file .docx: đặt tên khác cho khỏi đè bản gốc.
+LAYOUT_TAG = " (dàn trang)"
+
+
 @dataclass(frozen=True)
 class DocJob:
-    """Một video cần làm ở chế độ văn bản."""
+    """Một việc ở chế độ văn bản: video, hoặc file .txt/.docx lẻ.
+
+    ``video`` là file đầu vào (và là khoá của dòng trên bảng), kể cả khi đó là
+    .txt hay .docx. ``source_docx``: đầu vào là tài liệu đã biên tập, chỉ cần
+    tóm tắt và dàn trang lại.
+    """
 
     video: Path
     txt: Path           # bản chép lời thô
     docx: Path          # tài liệu đã biên tập
     needs_transcribe: bool = True
+    source_docx: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -56,6 +73,7 @@ class Entry:
     docx: Path | None = None
     has_txt: bool = False
     has_docx: bool = False
+    kind: str = "video"   # "video", hoặc "txt"/"docx" cho file văn bản lẻ
 
 
 def srt_path_for(video: Path) -> Path:
@@ -76,6 +94,20 @@ def txt_path_for(video: Path) -> Path:
 def docx_path_for(video: Path) -> Path:
     """video.mp4 -> video.docx, tài liệu đã biên tập."""
     return video.with_suffix(DOCX_SUFFIX)
+
+
+def layout_path_for(source: Path) -> Path:
+    """bai.docx -> bai (dàn trang).docx"""
+    return source.with_name(source.stem + LAYOUT_TAG + DOCX_SUFFIX)
+
+
+def kind_of(path: Path) -> str:
+    suffix = path.suffix.lower()
+    if suffix == TXT_SUFFIX:
+        return "txt"
+    if suffix == DOCX_SUFFIX:
+        return "docx"
+    return "video"
 
 
 def has_subtitle(path: Path) -> bool:
@@ -128,6 +160,36 @@ def find_videos(root: Path, recursive: bool = True) -> list[Path]:
     return sorted(videos, key=lambda p: natural_key(str(p)))
 
 
+def find_text_sources(root: Path, recursive: bool = True) -> list[Path]:
+    """File .txt và .docx lẻ: không có video cùng tên đứng cạnh.
+
+    .txt và .docx cạnh video là kết quả của chính app nên không tính. .docx có
+    .txt cùng tên cũng vậy (đó là bản .txt đã biên tập ra), và bản "(dàn trang)"
+    là đầu ra của một .docx khác. File tạm của Word (~$...) bỏ qua.
+    """
+    if not root.is_dir():
+        raise NotADirectoryError(f"Không phải thư mục: {root}")
+
+    pattern = "**/*" if recursive else "*"
+    files = [p for p in root.glob(pattern)
+             if p.is_file() and p.suffix.lower() in (TXT_SUFFIX, DOCX_SUFFIX)]
+    stems = {}
+    for path in root.glob(pattern):
+        if path.is_file() and path.suffix.lower() in VIDEO_EXTENSIONS:
+            stems.setdefault(path.parent, set()).add(path.stem.lower())
+
+    sources: list[Path] = []
+    for path in files:
+        siblings = stems.get(path.parent, set())
+        if path.name.startswith("~$") or path.stem.lower() in siblings:
+            continue
+        if path.suffix.lower() == DOCX_SUFFIX:
+            if path.stem.endswith(LAYOUT_TAG) or path.with_suffix(TXT_SUFFIX).is_file():
+                continue
+        sources.append(path)
+    return sorted(sources, key=lambda p: natural_key(str(p)))
+
+
 def plan_jobs(videos: list[Path], overwrite: bool = False) -> tuple[list[Job], list[Path]]:
     """Chia danh sách video thành (cần làm, bỏ qua vì đã có bản cuối).
 
@@ -166,23 +228,39 @@ def plan_documents(videos: list[Path], overwrite: bool = False
     skipped: list[Path] = []
 
     for video in videos:
-        txt, docx = txt_path_for(video), docx_path_for(video)
-        if has_subtitle(docx) and not overwrite:
+        job = doc_job_for(video, needs_transcribe=overwrite or not has_subtitle(
+            txt_path_for(video)))
+        if has_subtitle(job.docx) and not overwrite:
             skipped.append(video)
             continue
-        todo.append(DocJob(
-            video=video, txt=txt, docx=docx,
-            needs_transcribe=overwrite or not has_subtitle(txt),
-        ))
+        todo.append(job)
 
     return todo, skipped
 
 
-def scan_entries(root: Path, recursive: bool = True) -> list[Entry]:
-    """Danh sách video kèm dung lượng và tình trạng phụ đề, để hiện lên bảng."""
-    entries: list[Entry] = []
+def doc_job_for(path: Path, needs_transcribe: bool = False) -> DocJob:
+    """Việc ở chế độ văn bản cho một đầu vào: video, .txt hoặc .docx."""
+    kind = kind_of(path)
+    if kind == "docx":
+        return DocJob(video=path, txt=txt_path_for(path), docx=layout_path_for(path),
+                      needs_transcribe=False, source_docx=path)
+    if kind == "txt":
+        return DocJob(video=path, txt=path, docx=docx_path_for(path), needs_transcribe=False)
+    return DocJob(video=path, txt=txt_path_for(path), docx=docx_path_for(path),
+                  needs_transcribe=needs_transcribe)
 
-    for video in find_videos(root, recursive=recursive):
+
+def scan_entries(root: Path, recursive: bool = True, documents: bool = False) -> list[Entry]:
+    """Danh sách video kèm dung lượng và tình trạng phụ đề, để hiện lên bảng.
+
+    ``documents``: thêm cả file .txt/.docx lẻ (cho chế độ văn bản), xếp sau video.
+    """
+    entries: list[Entry] = []
+    paths = find_videos(root, recursive=recursive)
+    if documents:
+        paths += find_text_sources(root, recursive=recursive)
+
+    for video in paths:
         try:
             size = video.stat().st_size
         except OSError:
@@ -193,7 +271,8 @@ def scan_entries(root: Path, recursive: bool = True) -> list[Entry]:
             relative = video.name
 
         stt, srt = stt_path_for(video), srt_path_for(video)
-        txt, docx = txt_path_for(video), docx_path_for(video)
+        job = doc_job_for(video)
+        txt, docx = job.txt, job.docx
         entries.append(Entry(
             video=video,
             stt=stt,
@@ -206,6 +285,7 @@ def scan_entries(root: Path, recursive: bool = True) -> list[Entry]:
             docx=docx,
             has_txt=has_subtitle(txt),
             has_docx=has_subtitle(docx),
+            kind=kind_of(video),
         ))
 
     return entries

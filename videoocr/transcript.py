@@ -11,6 +11,7 @@ quá tay hay không.
 
 from __future__ import annotations
 
+import unicodedata
 from pathlib import Path
 
 from . import cleaner
@@ -81,6 +82,49 @@ def render_txt(lines: list[str]) -> str:
     return "\n".join(lines) + "\n"
 
 
+# File .txt từ nơi khác không phải lúc nào cũng UTF-8: Notepad cũ lưu UTF-16
+# hoặc bảng mã Windows tiếng Việt (cp1258).
+
+
+def _decode(raw: bytes) -> str:
+    if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return raw.decode("utf-16")
+    try:
+        return raw.decode(TXT_ENCODING)
+    except UnicodeDecodeError:
+        # cp1258 lưu dấu thanh thành ký tự riêng đi sau chữ cái: ghép lại cho
+        # thành chữ dựng sẵn như mọi chỗ khác.
+        return unicodedata.normalize("NFC", raw.decode("cp1258", errors="replace"))
+
+
+def split_long(line: str, limit: int = MAX_LINE) -> list[str]:
+    """Cắt dòng quá dài ở dấu kết câu.
+
+    File .txt do người khác soạn có khi dồn cả bài vào một dòng; bước biên tập
+    chia nhỏ theo dòng, nên một dòng khổng lồ không chia được.
+    """
+    if len(line) <= limit:
+        return [line]
+    pieces: list[str] = []
+    current = ""
+    for word in line.split():
+        current = f"{current} {word}" if current else word
+        if len(current) >= limit // 2 and current[-1] in SENTENCE_END:
+            pieces.append(current)
+            current = ""
+        elif len(current) >= limit * 3:          # cả quãng dài không có dấu câu
+            pieces.append(current)
+            current = ""
+    if current:
+        pieces.append(current)
+    return pieces
+
+
 def read_txt(source: Path) -> list[str]:
-    text = source.read_text(encoding=TXT_ENCODING)
-    return [line.strip() for line in text.splitlines() if line.strip()]
+    text = _decode(source.read_bytes())
+    lines: list[str] = []
+    for line in text.splitlines():
+        line = " ".join(line.split())
+        if line:
+            lines.extend(split_long(line))
+    return lines

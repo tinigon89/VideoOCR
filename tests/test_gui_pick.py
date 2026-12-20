@@ -76,3 +76,35 @@ def test_launch_passes_picked_videos_in_order(app, monkeypatch):
     app._launch(action, "chạy thử", "docx")
     app.worker.join(timeout=5)
     assert names(seen["videos"]) == ["a3.mp4", "a2.mp4"]
+
+
+def test_text_files_show_in_docx_mode_unpicked(app, monkeypatch):
+    folder = __import__("pathlib").Path(app.var_dir.get())
+    (folder / "ghi chep.txt").write_text("câu một.\n", encoding="utf-8")
+    from videoocr.scanner import scan_entries
+    app._apply_scan(app.scan_generation, scan_entries(folder, documents=True))
+
+    app._navigate("docx")
+    key = str(folder / "ghi chep.txt")
+    assert app.tree.exists(key)
+    assert key in app.unpicked                       # chưa tích, khỏi gửi nhầm
+    assert "ghi chep.txt" not in names(app.merge_order())
+
+    app._navigate("srt")
+    assert not app.tree.exists(key)                  # chế độ phụ đề không có file văn bản
+    assert names(app.merge_order()) == ["a1.mp4", "a2.mp4", "a3.mp4"]
+
+
+def test_open_output_needs_a_finished_file(app, monkeypatch):
+    opened, notes = [], []
+    monkeypatch.setattr("videoocr.gui._open_path", lambda path, select=False:
+                        opened.append((path.name, select)))
+    monkeypatch.setattr("videoocr.gui.messagebox.showinfo", lambda *a: notes.append(a[0]))
+    key = app.order[0]
+    app.tree.selection_set(key)
+    app._open_output()
+    assert notes == ["Chưa có file"] and not opened
+    app.by_path[key].srt.write_text("1\n00:00:00,000 --> 00:00:01,000\nx\n", encoding="utf-8")
+    app._open_output()
+    app._open_folder()
+    assert opened == [("a1.srt", False), ("a1.srt", True)]

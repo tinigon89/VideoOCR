@@ -493,8 +493,7 @@ class DocumentEditor:
         tay thì quay về gửi riêng. ``on_extras`` được gọi ngay trước lượt riêng
         cho tóm tắt, dàn trang (nếu cần tới lượt đó).
 
-        Tóm tắt hỏng thì báo lỗi như trước; dàn trang hỏng thì chỉ cảnh báo. Lượt
-        chung cho cả hai mà hỏng thì hỏi lại riêng phần tóm tắt.
+        Phần tóm tắt, dàn trang: xem ``complete``.
         """
         log = log or (lambda message, level: None)
         paragraphs: list[str] | None = None
@@ -515,6 +514,19 @@ class DocumentEditor:
         if not paragraphs or not (summary or layout) or (should_cancel and should_cancel()):
             return paragraphs, None, None
 
+        return (paragraphs,) + self.complete(paragraphs, summary, layout, log,
+                                             on_extras=on_extras, data=data)
+
+    def complete(self, paragraphs: list[str], summary: bool, layout: bool,
+                 log: Log | None = None, on_extras: Callable[[], None] | None = None,
+                 data: dict | None = None) -> tuple[DocSummary | None, DocLayout | None]:
+        """Tóm tắt và dàn trang cho bài đã có đoạn văn (biên tập xong, hoặc lấy từ .docx).
+
+        ``data``: JSON của lượt gộp, nếu đã có - phần nào trong đó dùng được thì
+        khỏi hỏi lại. Tóm tắt hỏng thì báo lỗi; dàn trang hỏng thì chỉ cảnh báo.
+        Lượt chung cho cả hai mà hỏng thì hỏi lại riêng phần tóm tắt.
+        """
+        log = log or (lambda message, level: None)
         got_summary = _read_summary(data) if data is not None and summary else None
         got_layout = _read_layout(data, paragraphs) if data is not None and layout else None
         need_summary = summary and (got_summary is None
@@ -539,7 +551,7 @@ class DocumentEditor:
                 got_summary = extra_summary
             if need_layout:
                 got_layout = extra_layout
-        return paragraphs, got_summary, got_layout
+        return got_summary, got_layout
 
     def extras(self, paragraphs: list[str], summary: bool = True, layout: bool = True,
                log: Log | None = None) -> tuple[DocSummary | None, DocLayout | None]:
