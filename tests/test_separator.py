@@ -72,7 +72,7 @@ def test_model_loads_once_for_a_whole_batch(fake_library, tmp_path):
 
 def test_missing_library_says_how_to_install(monkeypatch, tmp_path):
     monkeypatch.setattr(sep, "available", lambda: False)
-    with pytest.raises(sep.SeparationError, match="setup_tach_nen.bat"):
+    with pytest.raises(sep.SeparationError, match="setup_gpu.bat"):
         sep.VocalSeparator(tmp_path).load()
 
 

@@ -2,7 +2,7 @@
 
 Dùng audio-separator với model BS-RoFormer, chạy bằng PyTorch trên GPU. Các
 thư viện này nặng (khoảng 3 GB) nên không nằm trong requirements.txt: cài riêng
-bằng setup_tach_nen.bat. Chưa cài thì app báo một dòng rồi nhận dạng bản gốc.
+bằng setup_gpu.bat. Chưa cài thì app báo một dòng rồi nhận dạng bản gốc.
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ MODEL = "model_bs_roformer_ep_317_sdr_12.9755.ckpt"
 # Model tách nhạc làm việc ở 44.1kHz stereo; tách xong mới hạ về 16kHz mono cho Whisper.
 MODEL_RATE = 44100
 
-INSTALL_HINT = "Chạy setup_tach_nen.bat để cài thư viện tách nền (khoảng 3 GB)."
+INSTALL_HINT = "Chạy setup_gpu.bat để cài thư viện tách nền (khoảng 3 GB)."
 
 
 class SeparationError(RuntimeError):

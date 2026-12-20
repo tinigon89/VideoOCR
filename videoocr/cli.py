@@ -41,7 +41,7 @@ def build_parser() -> argparse.ArgumentParser:
                              "(mặc định 0.05,0.75,0.9,0.22 là đáy khung hình)")
     parser.add_argument("--separate-vocals", action="store_true",
                         help="Tách giọng khỏi nhạc nền trước khi nhận dạng "
-                             "(cần cài setup_tach_nen.bat, chạy bằng GPU)")
+                             "(cần cài setup_gpu.bat, chạy bằng GPU)")
     parser.add_argument("--keep-junk", action="store_true", help="Không lọc câu rác")
     parser.add_argument("--prompt", help="Câu mồi cho model")
     parser.add_argument("--model-dir",

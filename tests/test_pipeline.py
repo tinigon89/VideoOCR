@@ -830,7 +830,7 @@ class TestVocalSeparation:
         assert len(summary.done) == 2
         assert FakeSeparator.instances == []
         assert all(data == b"RIFF" for _, data in seen)
-        assert any(e.level == "warn" and "setup_tach_nen.bat" in e.message for e in events)
+        assert any(e.level == "warn" and "setup_gpu.bat" in e.message for e in events)
 
     def test_failed_separation_uses_original(self, seen, folder, monkeypatch):
         monkeypatch.setattr(pipeline.separator_mod, "VocalSeparator",
@@ -851,6 +851,8 @@ class FakeReader:
         self.language = language
         self.regions = []
         self.loaded = False
+        self.device = "cpu"
+        self.note = ""
         FakeReader.made.append(self)
 
     def load(self):
@@ -902,3 +904,24 @@ class TestOcrSource:
         summary = pipeline.run(make_settings(folder, subtitle_source="ocr"))
         assert len(summary.failed) == 2
         assert "vùng phụ đề" in summary.failed[0][1]
+
+
+    def test_logs_which_device_reads(self, ocr_env, folder, monkeypatch):
+        def on_gpu(self):
+            self.loaded, self.device = True, "cuda"
+
+        monkeypatch.setattr(FakeReader, "load", on_gpu)
+        events = []
+        pipeline.run(make_settings(folder, subtitle_source="ocr"), events.append)
+        assert any("GPU (CUDA)" in e.message for e in events)
+
+    def test_gpu_fallback_is_a_warning(self, ocr_env, folder, monkeypatch):
+        def fell_back(self):
+            self.loaded, self.note = True, "Không đọc chữ bằng GPU được (hỏng), dùng CPU."
+
+        monkeypatch.setattr(FakeReader, "load", fell_back)
+        events = []
+        summary = pipeline.run(make_settings(folder, subtitle_source="ocr"), events.append)
+        assert len(summary.done) == 2
+        assert any(e.level == "warn" and "dùng CPU" in e.message for e in events)
+        assert any("setup_gpu.bat" in e.message for e in events)

@@ -26,6 +26,18 @@ Chạy **`setup.bat`** một lần. Script sẽ tự làm hết:
 Lần cài đầu tải khoảng 1–2 GB nên hơi lâu. Nếu máy chưa có Python, tải tại
 [python.org](https://www.python.org/downloads/) và **nhớ tích ô "Add python.exe to PATH"**.
 
+### Cài thêm cho card NVIDIA
+
+Có card NVIDIA thì chạy thêm **`setup_gpu.bat`** một lần, sau `setup.bat`. Nó cài
+PyTorch bản CUDA, `audio-separator` và đổi `onnxruntime` sang bản GPU, tải về khoảng
+3 GB. Có nó thì được hai thứ:
+
+- [Tách giọng khỏi nhạc nền](#tách-giọng-khỏi-nhạc-nền) trước khi nhận dạng.
+- [Đọc phụ đề trên hình](#đọc-phụ-đề-in-sẵn-trên-hình-ocr) bằng GPU, nhanh gấp khoảng 4 lần CPU.
+
+Whisper thì không cần bước này, nó dùng card sẵn từ `setup.bat`. Chạy lại `setup.bat`
+sau này cũng không mất bản GPU: nó tự đổi `onnxruntime` về lại bản GPU.
+
 ### Chép sang máy khác
 
 Thư mục `.venv` gắn chặt với đường dẫn và máy đã tạo ra nó, chép sang máy khác là
@@ -134,9 +146,8 @@ tiếng Việt. Đổi chế độ thì bảng đổi luôn hai cột trạng th
 
 ### Tách giọng khỏi nhạc nền
 
-Tuỳ chọn này không cài sẵn vì nặng: chạy **`setup_tach_nen.bat`** một lần. Nó cài
-PyTorch bản CUDA và `audio-separator` vào `.venv`, tải về khoảng 3 GB. Lần chạy đầu
-app tải tiếp model BS-RoFormer (khoảng 640 MB) vào `models\tach-nen\`. Đã có sẵn file
+Tuỳ chọn này không cài sẵn vì nặng: chạy **`setup_gpu.bat`** một lần (xem
+[Cài thêm cho card NVIDIA](#cài-thêm-cho-card-nvidia)). Lần chạy đầu app tải tiếp model BS-RoFormer (khoảng 640 MB) vào `models\tach-nen\`. Đã có sẵn file
 `model_bs_roformer_ep_317_sdr_12.9755.ckpt` (và `.yaml`) ở chỗ khác thì chép vào đó
 cho khỏi tải lại.
 
@@ -179,8 +190,17 @@ bịa câu. Ở chế độ Phụ đề, chọn **Lấy chữ từ: Chữ in tr�
    Dịch sang tiếng Việt thì dịch luôn, bằng Gemini hoặc LLM trên máy.
 
 App đọc 2 khung mỗi giây bằng [RapidOCR](https://github.com/RapidAI/RapidOCR) (model
-PP-OCR, chạy bằng CPU), gộp các khung liền nhau cùng chữ thành một câu. Video
-4 phút 40 giây ở 4K mất khoảng 80 giây. Mốc thời gian chính xác tới nửa giây.
+PP-OCRv6), gộp các khung liền nhau cùng chữ thành một câu. Mốc thời gian chính xác
+tới nửa giây. Video 4 phút 40 giây ở 4K:
+
+| Chạy bằng | Thời gian |
+|---|---|
+| CPU (sau `setup.bat`) | khoảng 80 giây |
+| GPU RTX 4090 (sau `setup_gpu.bat`) | khoảng 20 giây, cộng 7 giây khởi động một lần cho cả loạt |
+
+App tự dùng GPU khi đã chạy `setup_gpu.bat`, nhật ký ghi rõ đang đọc bằng gì. GPU
+hỏng giữa chừng (driver cũ, thiếu thư viện) thì app báo một dòng rồi đọc bằng CPU.
+Với GPU, phần chậm nhất còn lại là ffmpeg giải mã video, chứ không phải đọc chữ.
 
 Những thứ được lọc tự động:
 
@@ -192,7 +212,7 @@ Những thứ được lọc tự động:
   vẫn được tính là một câu, lấy bản đọc được nhiều lần nhất. Dấu gạch "——" bị đọc
   thành "一一" ở cuối câu được sửa lại.
 
-RapidOCR đọc tốt nhất chữ Trung, Anh và Nhật. Tiếng Việt có dấu thì chưa tốt.
+Đã thử với chữ Trung, Anh, Nhật. Model PP-OCRv6 có hỗ trợ tiếng Việt nhưng chưa thử.
 
 ## Dịch sang tiếng Việt bằng Gemini
 
@@ -546,10 +566,10 @@ videoocr/
   config.py       Cấu hình, danh sách ngôn ngữ/model, lưu lựa chọn người dùng
   scanner.py      Quét thư mục, quyết định video và file văn bản nào cần làm
   audio.py        Gọi ffmpeg tách audio ra WAV 16kHz mono
-  gpu.py          Dò card, driver, nạp DLL CUDA cài qua pip
+  gpu.py          Dò card, driver, nạp DLL CUDA; đổi onnxruntime sang bản GPU
   transcriber.py  Bọc faster-whisper, nạp model một lần cho cả loạt
   separator.py    Tách giọng khỏi nhạc nền (audio-separator, tuỳ chọn)
-  ocr.py          Đọc phụ đề in trên hình bằng RapidOCR, gộp khung thành câu
+  ocr.py          Đọc phụ đề in trên hình bằng RapidOCR (CPU hoặc GPU), gộp khung thành câu
   region_picker.py Hộp thoại khoanh vùng phụ đề trên khung hình
   subtitle.py     Cắt dòng (riêng cho CJK và Latin), dựng nội dung SRT
   cleaner.py      Lọc câu rác và khối lặp

@@ -147,3 +147,143 @@ def test_missing_rapidocr_says_how_to_install(monkeypatch):
     monkeypatch.setattr(ocr, "available", lambda: False)
     with pytest.raises(ocr.OCRError, match="setup.bat"):
         ocr.SubtitleReader("zh").load()
+
+
+# ---------------------------------------------------------------- GPU
+
+class FakeInner:
+    """Phiên onnxruntime giả của bước đọc chữ."""
+
+    _model_path = "rec.onnx"
+
+    def get_providers(self):
+        return ["CUDAExecutionProvider", "CPUExecutionProvider"]
+
+    def get_provider_options(self):
+        return {"CUDAExecutionProvider": {"cudnn_conv_algo_search": "EXHAUSTIVE"}}
+
+    def get_session_options(self):
+        return "opts"
+
+    def get_inputs(self):
+        return ["x"]
+
+
+class FakeSession:
+    made = []
+
+    def __init__(self, source, options, providers, provider_options):
+        self.source, self.providers, self.provider_options = source, providers, provider_options
+        self.shapes = []
+        FakeSession.made.append(self)
+
+    def run(self, names, feed):
+        (batch,) = feed.values()
+        self.shapes.append(batch.shape)
+        rows, _, _, width = batch.shape
+        return [np.ones((rows, width // 8, 5), np.float32)]
+
+
+@pytest.fixture
+def fake_ort(monkeypatch):
+    import onnxruntime
+    FakeSession.made = []
+    monkeypatch.setattr(onnxruntime, "InferenceSession", FakeSession)
+    return FakeSession
+
+
+def test_fixed_shapes_pads_batch_and_width(fake_ort):
+    wrapper = ocr.FixedShapes(FakeInner())
+    out = wrapper.run(["y"], {"x": np.ones((2, 3, 48, 564), np.float32)})
+    assert out[0].shape == (2, 80, 5)                 # trả đúng số dòng đã đưa vào
+    session = fake_ort.made[0]
+    assert session.shapes == [(6, 3, 48, 640)]
+    assert session.source == "rec.onnx"
+    assert session.provider_options[0] == {"cudnn_conv_algo_search": "EXHAUSTIVE"}
+
+
+def test_each_width_keeps_its_own_session(fake_ort):
+    wrapper = ocr.FixedShapes(FakeInner())
+    for width in (300, 564, 310, 600, 900):
+        wrapper.run(["y"], {"x": np.ones((1, 3, 48, width), np.float32)})
+    assert sorted(wrapper.sessions) == [320, 640, 960]
+    assert len(fake_ort.made) == 3                    # cỡ cũ quay lại thì dùng lại phiên cũ
+    assert all(len(set(s.shapes)) == 1 for s in fake_ort.made)
+
+
+def test_fixed_shapes_passes_other_calls_through():
+    assert ocr.FixedShapes(FakeInner()).get_inputs() == ["x"]
+
+
+class TestDevice:
+    @pytest.fixture
+    def engines(self, monkeypatch):
+        made = []
+
+        def make(gpu):
+            made.append(gpu)
+            if gpu and getattr(make, "fail", False):
+                raise RuntimeError("cuDNN hỏng")
+            return lambda image: NS(txts=None)
+
+        monkeypatch.setattr(ocr, "available", lambda: True)
+        monkeypatch.setattr(ocr, "_make_engine", make)
+        monkeypatch.setattr(ocr, "_on_gpu", lambda engine: None)
+        monkeypatch.setitem(__import__("sys").modules, "torch",
+                            NS(cuda=NS(is_available=lambda: True)))
+        return make, made
+
+    def test_uses_gpu_when_ready(self, engines, monkeypatch):
+        monkeypatch.setattr(ocr, "gpu_ready", lambda: True)
+        reader = ocr.SubtitleReader("zh")
+        reader.load()
+        assert reader.device == "cuda" and reader.note == ""
+
+    def test_falls_back_to_cpu_with_a_note(self, engines, monkeypatch):
+        make, made = engines
+        make.fail = True
+        monkeypatch.setattr(ocr, "gpu_ready", lambda: True)
+        reader = ocr.SubtitleReader("zh")
+        reader.load()
+        assert reader.device == "cpu" and "cuDNN hỏng" in reader.note
+        assert made == [True, False]
+
+    def test_cpu_when_not_installed_or_asked(self, engines, monkeypatch):
+        make, made = engines
+        monkeypatch.setattr(ocr, "gpu_ready", lambda: False)
+        ocr.SubtitleReader("zh").load()
+        monkeypatch.setattr(ocr, "gpu_ready", lambda: True)
+        ocr.SubtitleReader("zh", device="cpu").load()
+        assert made == [False, False]
+
+
+class TestSwapOnnxruntime:
+    def swap(self, monkeypatch, cpu, gpu, results=(0, 0, 0), **kwargs):
+        from videoocr import gpu as gpu_mod
+        versions = {"onnxruntime": cpu, "onnxruntime-gpu": gpu}
+        monkeypatch.setattr(gpu_mod, "_installed", versions.get)
+        calls, codes = [], list(results)
+        code = gpu_mod.swap_onnxruntime(run=lambda cmd: calls.append(cmd[3:]) or codes.pop(0),
+                                        python="py", **kwargs)
+        return code, calls
+
+    def test_swaps_cpu_for_same_gpu_version(self, monkeypatch):
+        code, calls = self.swap(monkeypatch, "1.30.0", None)
+        assert code == 0
+        assert calls == [["uninstall", "-y", "onnxruntime"],
+                         ["install", "--no-deps", "--force-reinstall", "onnxruntime-gpu==1.30.0"]]
+
+    def test_falls_back_to_latest_gpu_build(self, monkeypatch):
+        code, calls = self.swap(monkeypatch, "1.30.0", None, results=(0, 1, 0))
+        assert code == 0 and calls[-1][-1] == "onnxruntime-gpu"
+
+    def test_repair_restores_gpu_after_setup_reinstalled_cpu(self, monkeypatch):
+        code, calls = self.swap(monkeypatch, "1.30.0", "1.30.0", only_if_gpu=True)
+        assert calls[0] == ["uninstall", "-y", "onnxruntime"]
+        assert calls[1][-1] == "onnxruntime-gpu==1.30.0"
+
+    def test_repair_leaves_cpu_only_machines_alone(self, monkeypatch):
+        assert self.swap(monkeypatch, "1.30.0", None, only_if_gpu=True) == (0, [])
+
+    def test_nothing_to_do_when_already_gpu(self, monkeypatch):
+        assert self.swap(monkeypatch, None, "1.30.0") == (0, [])

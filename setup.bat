@@ -55,6 +55,8 @@ if errorlevel 1 (
     pause
     exit /b 1
 )
+REM requirements.txt cai lai onnxruntime ban CPU de len ban GPU (neu da cai setup_gpu.bat).
+"%PY%" -m videoocr.gpu --repair-onnxruntime
 echo [OK] Da cai xong thu vien.
 
 REM ---------- 4. ffmpeg ----------

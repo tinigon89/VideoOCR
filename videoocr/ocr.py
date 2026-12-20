@@ -51,6 +51,21 @@ def available() -> bool:
     return importlib.util.find_spec("rapidocr") is not None
 
 
+def gpu_ready() -> bool:
+    """Đã cài đủ để đọc chữ bằng GPU chưa: onnxruntime-gpu và PyTorch bản CUDA.
+
+    onnxruntime-gpu không tự mang cuDNN; PyTorch có sẵn, nạp PyTorch trước là
+    onnxruntime dùng được luôn. Không import torch ở đây cho nhanh.
+    """
+    try:
+        import onnxruntime
+        if "CUDAExecutionProvider" not in onnxruntime.get_available_providers():
+            return False
+    except Exception:
+        return False
+    return importlib.util.find_spec("torch") is not None
+
+
 @dataclass(frozen=True)
 class Region:
     """Vùng phụ đề, tính bằng tỉ lệ khung hình nên dùng được cho mọi độ phân giải."""
@@ -322,12 +337,105 @@ def frames(video: Path, region: Region, fps: float = FPS) -> Iterator[tuple[floa
 
 # ---------------------------------------------------------------- RapidOCR
 
-class SubtitleReader:
-    """Giữ model OCR trong bộ nhớ cho cả loạt video."""
+REC_BATCH = 6             # RapidOCR đọc tối đa 6 dòng một lượt
+REC_STEP = 320            # độn bề ngang ảnh dòng chữ lên bội số này khi chạy GPU
 
-    def __init__(self, language: str | None, fps: float = FPS) -> None:
+
+class FixedShapes:
+    """Bọc phiên onnxruntime của bước đọc chữ để GPU chỉ gặp vài cỡ ảnh cố định.
+
+    Trên GPU, cuDNN dò thuật toán nhanh nhất cho cỡ ảnh đầu vào (chế độ
+    EXHAUSTIVE), mất hơn 1 giây mỗi lần, và onnxruntime chỉ nhớ kết quả cho cỡ gần
+    nhất. Ảnh dòng chữ mỗi lần một bề ngang, số dòng cũng đổi, nên lần nào cũng dò
+    lại, chậm hơn cả CPU. Ở đây lô luôn được độn đủ 6 dòng, bề ngang độn lên bội số
+    320 điểm ảnh, và mỗi bề ngang có phiên riêng: phiên nào cũng chỉ thấy đúng một
+    cỡ, dò một lần là xong. RapidOCR vốn cũng độn số 0 bên phải các dòng trong một
+    lô, nên chữ đọc ra không đổi.
+    """
+
+    def __init__(self, inner, batch: int = REC_BATCH, step: int = REC_STEP) -> None:
+        self.inner = inner
+        self.batch = batch
+        self.step = step
+        self.sessions: dict[int, object] = {}
+
+    def _session(self, width: int):
+        session = self.sessions.get(width)
+        if session is None:
+            import onnxruntime
+
+            inner = self.inner
+            source = getattr(inner, "_model_path", None) or getattr(inner, "_model_bytes")
+            providers = inner.get_providers()
+            options = inner.get_provider_options()
+            session = onnxruntime.InferenceSession(
+                source, inner.get_session_options(), providers=providers,
+                provider_options=[options.get(name, {}) for name in providers])
+            self.sessions[width] = session
+        return session
+
+    def run(self, names, feed):
+        import numpy as np
+
+        (key, batch), = feed.items()
+        count, channels, height, width = batch.shape
+        target = -(-width // self.step) * self.step
+        rows = max(count, self.batch)
+        if (rows, target) != (count, width):
+            padded = np.zeros((rows, channels, height, target), dtype=batch.dtype)
+            padded[:count, :, :, :width] = batch
+            batch = padded
+        outputs = self._session(target).run(names, {key: batch})
+        return [output[:count] for output in outputs]
+
+    def __getattr__(self, name):
+        return getattr(self.inner, name)
+
+
+def _make_engine(gpu: bool):
+    from rapidocr import RapidOCR
+
+    params = {
+        "Global.use_cls": False,          # phụ đề không bao giờ lộn ngược
+        "Global.log_level": "error",
+        "Det.limit_type": "max",
+        "Det.limit_side_len": DET_SIDE,
+    }
+    if gpu:
+        params["EngineConfig.onnxruntime.use_cuda"] = True
+        params["EngineConfig.onnxruntime.cuda_ep_cfg.cudnn_conv_algo_search"] = "EXHAUSTIVE"
+    return RapidOCR(params=params)
+
+
+def _on_gpu(engine) -> None:
+    """Nạp sẵn model, bọc bước đọc chữ, chạy thử một lượt để chắc GPU chạy được."""
+    import numpy as np
+
+    detector = engine._load_det_model().session
+    recognizer = engine._load_rec_model().session
+    if "CUDAExecutionProvider" not in recognizer.session.get_providers():
+        raise OCRError("onnxruntime không mở được CUDA")
+    recognizer.session = FixedShapes(recognizer.session)
+    detector(np.zeros((1, 3, 64, 640), np.float32))
+    # Dò sẵn các bề ngang phụ đề hay gặp, để lúc đọc video không phải chờ.
+    for width in (REC_STEP, 2 * REC_STEP, 3 * REC_STEP):
+        recognizer(np.zeros((1, 3, 48, width), np.float32))
+
+
+class SubtitleReader:
+    """Giữ model OCR trong bộ nhớ cho cả loạt video.
+
+    device "auto" dùng GPU khi đã cài onnxruntime-gpu và PyTorch bản CUDA, không
+    thì CPU. Sau load(), .device cho biết đang chạy trên gì, .note là lý do nếu
+    muốn GPU mà phải quay về CPU.
+    """
+
+    def __init__(self, language: str | None, fps: float = FPS, device: str = "auto") -> None:
         self.language = language
         self.fps = fps
+        self.want = device
+        self.device = "cpu"
+        self.note = ""
         self._engine = None
 
     def load(self) -> None:
@@ -335,14 +443,20 @@ class SubtitleReader:
             return
         if not available():
             raise OCRError("Chưa cài RapidOCR. " + INSTALL_HINT)
-        from rapidocr import RapidOCR
-
-        self._engine = RapidOCR(params={
-            "Global.use_cls": False,          # phụ đề không bao giờ lộn ngược
-            "Global.log_level": "error",
-            "Det.limit_type": "max",
-            "Det.limit_side_len": DET_SIDE,
-        })
+        if self.want != "cpu" and gpu_ready():
+            try:
+                import onnxruntime
+                onnxruntime.set_default_logger_severity(3)   # bớt cảnh báo vô hại
+                import torch                      # nạp cuDNN cho onnxruntime-gpu
+                if not torch.cuda.is_available():
+                    raise OCRError("PyTorch không thấy card NVIDIA")
+                engine = _make_engine(gpu=True)
+                _on_gpu(engine)
+                self._engine, self.device = engine, "cuda"
+                return
+            except Exception as exc:
+                self.note = f"Không đọc chữ bằng GPU được ({exc}), dùng CPU."
+        self._engine, self.device = _make_engine(gpu=False), "cpu"
 
     def unload(self) -> None:
         self._engine = None

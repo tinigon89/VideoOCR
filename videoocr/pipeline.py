@@ -725,6 +725,14 @@ def _load_reader(settings: Settings, emit: Emit) -> "ocr_mod.SubtitleReader":
         "Lần đầu sẽ tải model OCR về (vài chục MB).")))
     reader = ocr_mod.SubtitleReader(settings.language)
     reader.load()
+    if reader.note:
+        emit(Event(kind="log", level="warn", message=reader.note))
+    if reader.device == "cuda":
+        emit(Event(kind="log", level="success", message="Đọc chữ bằng GPU (CUDA)."))
+    else:
+        emit(Event(kind="log", message=(
+            "Đọc chữ bằng CPU. Có card NVIDIA thì chạy setup_gpu.bat để đọc bằng GPU, "
+            "nhanh gấp khoảng 4 lần.")))
     return reader
 
 

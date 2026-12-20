@@ -682,7 +682,7 @@ class App(ttk.Frame):
                         style="OnCard.TCheckbutton").grid(
             row=1, column=2, columnspan=2, sticky="w", pady=(8, 0))
         if not separator_mod.available():
-            ttk.Label(tools, text="chưa cài, chạy setup_tach_nen.bat",
+            ttk.Label(tools, text="chưa cài, chạy setup_gpu.bat",
                       style="CardMuted.TLabel").grid(
                 row=1, column=4, sticky="w", pady=(8, 0))
 

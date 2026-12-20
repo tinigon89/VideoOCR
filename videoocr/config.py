@@ -163,7 +163,7 @@ class Settings:
     vad_filter: bool = True
     # Nghe lại những quãng dài VAD bỏ qua (nhạc nền đè lên lời thoại), lọc câu bịa.
     vad_gap_fill: bool = True
-    # Tách giọng khỏi nhạc nền trước khi nhận dạng. Cần cài thêm setup_tach_nen.bat.
+    # Tách giọng khỏi nhạc nền trước khi nhận dạng. Cần cài thêm setup_gpu.bat.
     vocal_separation: bool = False
     # Nguồn phụ đề: "speech" nghe bằng Whisper, "ocr" đọc chữ in trên hình.
     subtitle_source: str = "speech"

@@ -1,0 +1,9 @@
+# Thư viện thêm cho card NVIDIA (không bắt buộc, khoảng 3 GB): tách giọng khỏi
+# nhạc nền, và đọc phụ đề trên hình bằng GPU. Cài bằng setup_gpu.bat, theo thứ tự:
+#   1. PyTorch bản CUDA, từ kho của PyTorch:
+#        pip install torch torchvision --index-url https://download.pytorch.org/whl/cu128
+#   2. File này:  pip install -r requirements-gpu.txt
+#   3. Đổi onnxruntime sang bản GPU:  python -m videoocr.gpu --onnxruntime-gpu
+#      (không ghi onnxruntime-gpu ở đây: nó dùng chung thư mục với onnxruntime
+#      mà faster-whisper đòi, cài thẳng là hai bản đè lên nhau)
+audio-separator>=0.30

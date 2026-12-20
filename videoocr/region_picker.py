@@ -175,7 +175,9 @@ class RegionPicker(tk.Toplevel):
                 image = cv2.imread(str(full))
                 height, width = image.shape[:2]
                 cx, cy, cw, ch = region.crop(width, height)
-                text = ocr.SubtitleReader(language).read_image(image[cy:cy + ch, cx:cx + cw])
+                # Một ảnh thì CPU đọc trong tích tắc; dựng GPU mất vài giây.
+                reader = ocr.SubtitleReader(language, device="cpu")
+                text = reader.read_image(image[cy:cy + ch, cx:cx + cw])
                 message = f"Đọc được: {text}" if text else (
                     "Không thấy phụ đề trong vùng này ở khung hình hiện tại.")
             except Exception as exc:  # báo lên hộp thoại thay vì im lặng
