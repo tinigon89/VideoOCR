@@ -7,6 +7,7 @@ import sys
 import threading
 
 from . import pipeline
+from .ocr import Region
 from .config import CHINESE_VARIANTS, COMPUTE_TYPES, MODELS, Settings
 
 _PREFIX = {"info": "  ", "warn": "!  ", "error": "x  ", "success": "OK "}
@@ -33,6 +34,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--no-vad", action="store_true", help="Tắt lọc khoảng lặng")
     parser.add_argument("--no-gap-fill", action="store_true",
                         help="Không nghe lại những quãng dài bộ lọc khoảng lặng bỏ qua")
+    parser.add_argument("--ocr", action="store_true",
+                        help="Đọc phụ đề in sẵn trên hình thay vì nghe tiếng")
+    parser.add_argument("--ocr-region", metavar="X,Y,R,C",
+                        help="Vùng phụ đề theo tỉ lệ khung hình: trái, trên, rộng, cao "
+                             "(mặc định 0.05,0.75,0.9,0.22 là đáy khung hình)")
     parser.add_argument("--separate-vocals", action="store_true",
                         help="Tách giọng khỏi nhạc nền trước khi nhận dạng "
                              "(cần cài setup_tach_nen.bat, chạy bằng GPU)")
@@ -133,6 +139,16 @@ def settings_from_args(args: argparse.Namespace) -> Settings:
         settings.vad_gap_fill = False
     if args.separate_vocals:
         settings.vocal_separation = True
+    if args.ocr:
+        settings.subtitle_source = "ocr"
+    if args.ocr_region:
+        try:
+            values = [float(v) for v in args.ocr_region.split(",")]
+        except ValueError:
+            values = []
+        if len(values) != 4:
+            raise SystemExit("--ocr-region cần 4 số cách nhau bằng dấu phẩy, ví dụ 0.05,0.75,0.9,0.22")
+        settings.ocr_region = Region.from_list(values).to_list()
     if args.keep_junk:
         settings.filter_hallucinations = False
 

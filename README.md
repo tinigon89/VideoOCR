@@ -3,6 +3,7 @@
 Quét cả thư mục video, nhận dạng giọng nói trong audio rồi làm một trong hai việc:
 
 - **Phụ đề** — xuất file `.srt` nằm cạnh từng video, có thể dịch sang tiếng Việt.
+  Video đã có phụ đề in sẵn trên hình thì app đọc thẳng chữ đó (OCR) thay vì nghe.
 - **Văn bản** — chép lời ra `.txt`, nhờ AI sửa chính tả và chia đoạn, rồi xuất một
   file Word `.docx` trình bày sẵn, có trang tóm tắt ý chính ở cuối.
 
@@ -161,6 +162,37 @@ cache chung của HuggingFace để dùng lại thay vì tải trùng:
 ```
 C:\Users\<tên>\.cache\huggingface\hub
 ```
+
+## Đọc phụ đề in sẵn trên hình (OCR)
+
+Nhiều video (phim ngắn Douyin, phim Trung) đã in sẵn phụ đề lên hình. Đọc thẳng
+chữ đó chính xác hơn hẳn nghe tiếng: đúng từng chữ, không bị nhạc nền lấn, không
+bịa câu. Ở chế độ Phụ đề, chọn **Lấy chữ từ: Chữ in trên hình (OCR)**.
+
+1. Bấm **Chọn vùng phụ đề...** Hộp thoại mở một khung hình của video đầu tiên đang
+   tích trong bảng. Kéo thanh trượt tới đoạn đang có phụ đề, rồi kéo chuột khoanh
+   vùng phụ đề: vừa đủ ôm cả hai dòng, đừng lấn vào chữ khác trên hình.
+2. Bấm **Thử đọc vùng này** để xem app đọc ra gì ở khung hình đó, rồi **Dùng vùng
+   này**. Vùng lưu theo tỉ lệ khung hình nên dùng chung được cho cả thư mục, kể cả
+   khi các video khác độ phân giải.
+3. Chọn **Ngôn ngữ nói** đúng thứ tiếng của phụ đề rồi chạy như bình thường. Có tích
+   Dịch sang tiếng Việt thì dịch luôn, bằng Gemini hoặc LLM trên máy.
+
+App đọc 2 khung mỗi giây bằng [RapidOCR](https://github.com/RapidAI/RapidOCR) (model
+PP-OCR, chạy bằng CPU), gộp các khung liền nhau cùng chữ thành một câu. Video
+4 phút 40 giây ở 4K mất khoảng 80 giây. Mốc thời gian chính xác tới nửa giây.
+
+Những thứ được lọc tự động:
+
+- **Dòng khác thứ tiếng.** Chỉ giữ dòng đúng Ngôn ngữ nói. Phụ đề Trung kèm dòng tiếng
+  Anh, Bồ Đào Nha hay tiếng Nhật bên dưới thì chỉ dòng Trung được lấy.
+- **Chữ trên cảnh nền.** Biển hiệu, chữ to của tiêu đề có cỡ khác hẳn phụ đề nên bị bỏ.
+  Chữ chỉ lóe lên một khung (dưới 1 giây) cũng bị bỏ.
+- **Lỗi đọc lặt vặt.** Hai khung đọc hơi khác nhau ("姐，好像到" và "姐，好像到了")
+  vẫn được tính là một câu, lấy bản đọc được nhiều lần nhất. Dấu gạch "——" bị đọc
+  thành "一一" ở cuối câu được sửa lại.
+
+RapidOCR đọc tốt nhất chữ Trung, Anh và Nhật. Tiếng Việt có dấu thì chưa tốt.
 
 ## Dịch sang tiếng Việt bằng Gemini
 
@@ -431,6 +463,9 @@ videoocr.bat "D:\Phim" --compute-type int8_float16 --batch-size 4
 videoocr.bat "D:\Phim" --no-gap-fill               REM không nghe lại đoạn bị lọc
 videoocr.bat "D:\Phim" --separate-vocals           REM tách giọng khỏi nhạc nền trước
 
+REM Đọc phụ đề in sẵn trên hình; vùng là trái,trên,rộng,cao theo tỉ lệ khung hình
+videoocr.bat "D:\Phim" --ocr --ocr-region 0.05,0.75,0.9,0.22 --translate
+
 REM Dịch tiếng Việt, nhiều key thì lặp lại --gemini-key
 videoocr.bat "D:\Phim" --translate --gemini-key AIza... --gemini-key AIza...
 
@@ -483,6 +518,10 @@ phụ đề YouTube. Bật *Lọc câu rác* và *Lọc khoảng lặng*.
 bỏ qua. Bật *Nghe lại đoạn bị lọc* (trang Nhận dạng giọng nói), rồi chạy lại video đó
 với ô *Làm lại cả video đã xong* được tích.
 
+**OCR báo "Không đọc được dòng phụ đề nào".** Vùng khoanh chưa trúng phụ đề, hoặc
+Ngôn ngữ nói không khớp chữ trên hình (chọn tiếng Anh cho phụ đề Trung chẳng hạn).
+Mở lại Chọn vùng phụ đề, bấm Thử đọc vùng này ở một khung có phụ đề để kiểm tra.
+
 **Một video bị lỗi.** Loạt vẫn chạy tiếp, video lỗi được ghi vào nhật ký và bỏ qua.
 Chạy lại lần nữa thì chỉ những video còn thiếu phụ đề mới được xử lý.
 
@@ -510,6 +549,8 @@ videoocr/
   gpu.py          Dò card, driver, nạp DLL CUDA cài qua pip
   transcriber.py  Bọc faster-whisper, nạp model một lần cho cả loạt
   separator.py    Tách giọng khỏi nhạc nền (audio-separator, tuỳ chọn)
+  ocr.py          Đọc phụ đề in trên hình bằng RapidOCR, gộp khung thành câu
+  region_picker.py Hộp thoại khoanh vùng phụ đề trên khung hình
   subtitle.py     Cắt dòng (riêng cho CJK và Latin), dựng nội dung SRT
   cleaner.py      Lọc câu rác và khối lặp
   chinese.py      Chuyển giản thể <-> phồn thể bằng OpenCC

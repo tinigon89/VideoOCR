@@ -14,6 +14,7 @@ from pathlib import Path
 
 from . import audio as audio_mod
 from . import chinese, cleaner, gpu, transcript
+from . import ocr as ocr_mod
 from . import separator as separator_mod
 from .config import DEFAULT_ZH_PROMPT, Settings, resolve_model_dir
 from .document import DocInfo, read_docx, render_docx, title_from_filename
@@ -232,7 +233,11 @@ def _build_subtitle(words, language: str | None, settings: Settings) -> list[Cue
         max_duration=settings.max_cue_duration,
     )
     cues = cleaner.clean_cues(cues, enabled=settings.filter_hallucinations)
+    return _finish_cues(cues, language, settings)
 
+
+def _finish_cues(cues: list[Cue], language: str | None, settings: Settings) -> list[Cue]:
+    """Đổi giản/phồn thể, bẻ dòng, chỉnh thời lượng. Dùng chung cho Whisper và OCR."""
     if language == "zh" and settings.chinese_variant in {"s", "t"}:
         for cue in cues:
             # Câu tiếng Nhật lẫn trong phim Trung (có kana) thì để nguyên chữ Hán
@@ -370,13 +375,16 @@ def run(
         emit(Event(kind="finished", message="Không có video nào cần xử lý.", level="info"))
         return summary
 
-    warning = gpu.check_driver()
-    if warning:
-        emit(Event(kind="log", message=warning, level="warn"))
+    use_ocr = settings.subtitle_source == "ocr"
+    if not use_ocr:
+        warning = gpu.check_driver()
+        if warning:
+            emit(Event(kind="log", message=warning, level="warn"))
 
     temp_dir = Path(tempfile.mkdtemp(prefix="videoocr_"))
     try:
-        transcriber = _load_transcriber(settings, emit)
+        # Đọc chữ trên hình thì không cần Whisper; reader đứng vào chỗ transcriber.
+        transcriber = _load_reader(settings, emit) if use_ocr else _load_transcriber(settings, emit)
     except BaseException:
         shutil.rmtree(temp_dir, ignore_errors=True)
         raise
@@ -389,7 +397,7 @@ def run(
     pending: dict[int, Future] = {}
 
     def schedule(index: int) -> None:
-        if 0 <= index < len(todo) and index not in pending:
+        if not use_ocr and 0 <= index < len(todo) and index not in pending:
             job = todo[index]
             wav = temp_dir / f"{index:05d}.wav"
             pending[index] = extractor.submit(audio_mod.extract_audio, job.video, wav)
@@ -608,7 +616,11 @@ def _process_one(
     """
     started = time.monotonic()
 
-    if job.needs_transcribe:
+    if job.needs_transcribe and settings.subtitle_source == "ocr":
+        cues = _ocr_one(job, index, transcriber, settings, emit, cancel)
+        detected = settings.language
+        _write_srt(cues, job.stt)
+    elif job.needs_transcribe:
         cues, detected = _transcribe_one(
             job, index, pending, transcriber, settings, prompt, emit, cancel)
         _write_srt(cues, job.stt)
@@ -701,6 +713,46 @@ def _transcribe_one(
     if not cues:
         raise RuntimeError("Không nhận ra câu thoại nào (video có thể không có tiếng nói).")
     return cues, detected
+
+
+def _load_reader(settings: Settings, emit: Emit) -> "ocr_mod.SubtitleReader":
+    """Nạp RapidOCR để đọc phụ đề in trên hình."""
+    if not ocr_mod.available():
+        raise RuntimeError("Chưa cài RapidOCR. " + ocr_mod.INSTALL_HINT)
+    region = ocr_mod.Region.from_list(settings.ocr_region)
+    emit(Event(kind="log", message=(
+        f"Đọc phụ đề trên hình bằng RapidOCR, vùng {region.describe()}. "
+        "Lần đầu sẽ tải model OCR về (vài chục MB).")))
+    reader = ocr_mod.SubtitleReader(settings.language)
+    reader.load()
+    return reader
+
+
+def _ocr_one(
+    job: Job,
+    index: int,
+    reader: "ocr_mod.SubtitleReader",
+    settings: Settings,
+    emit: Emit,
+    cancel: threading.Event,
+) -> list[Cue]:
+    """Đọc phụ đề in trên hình của một video thành các khối nguyên ngữ."""
+    duration = audio_mod.probe_duration(job.video)
+
+    def report(position: float) -> None:
+        if cancel.is_set():
+            raise Cancelled()
+        if duration > 0:
+            emit(Event(kind="file_progress", index=index + 1, path=job.video,
+                       progress=min(position / duration, 1.0)))
+
+    region = ocr_mod.Region.from_list(settings.ocr_region)
+    cues = _finish_cues(reader.read(job.video, region, on_progress=report),
+                        settings.language, settings)
+    if not cues:
+        raise RuntimeError("Không đọc được dòng phụ đề nào. Xem lại vùng phụ đề, "
+                           "hoặc ngôn ngữ đang chọn có khớp chữ trên hình không.")
+    return cues
 
 
 def _promote(stt: Path, srt: Path, cues: list[Cue]) -> None:

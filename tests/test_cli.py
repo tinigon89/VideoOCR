@@ -1,0 +1,42 @@
+"""Các cờ dòng lệnh mới: đọc phụ đề trên hình và tách nền."""
+
+import pytest
+
+from videoocr import cli
+from videoocr.config import Settings
+
+
+@pytest.fixture(autouse=True)
+def fresh_settings(monkeypatch):
+    # Đừng đọc cấu hình thật của người dùng.
+    monkeypatch.setattr(cli.Settings, "load", classmethod(lambda cls, path=None: Settings()))
+
+
+def settings_for(*argv):
+    return cli.settings_from_args(cli.build_parser().parse_args(["D:/Phim", *argv]))
+
+
+def test_defaults_listen_to_speech():
+    settings = settings_for()
+    assert settings.subtitle_source == "speech" and not settings.vocal_separation
+
+
+def test_ocr_with_region():
+    settings = settings_for("--ocr", "--ocr-region", "0.1,0.8,0.8,0.15")
+    assert settings.subtitle_source == "ocr"
+    assert settings.ocr_region == [0.1, 0.8, 0.8, 0.15]
+
+
+def test_bad_region_is_refused():
+    with pytest.raises(SystemExit):
+        settings_for("--ocr-region", "0.1,0.8")
+
+
+def test_separate_vocals():
+    assert settings_for("--separate-vocals").vocal_separation
+
+
+def test_sidebar_step_names_follow_the_source():
+    from videoocr.gui import steps_for
+    assert steps_for("srt", False, False, source="ocr")[1][1] == "Đọc chữ trên hình"
+    assert steps_for("srt", False, False)[1][1] == "Nhận dạng lời nói"

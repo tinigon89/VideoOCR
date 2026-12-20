@@ -840,3 +840,65 @@ class TestVocalSeparation:
         assert len(summary.done) == 2
         assert all(data == b"RIFF" for _, data in seen)
         assert any(e.level == "warn" and "Nhận dạng bản gốc" in e.message for e in events)
+
+
+class FakeReader:
+    """Đóng thế SubtitleReader: trả về sẵn hai khối phụ đề đọc từ hình."""
+
+    made = []
+
+    def __init__(self, language):
+        self.language = language
+        self.regions = []
+        self.loaded = False
+        FakeReader.made.append(self)
+
+    def load(self):
+        self.loaded = True
+
+    def unload(self):
+        self.loaded = False
+
+    def read(self, video, region, on_progress=None):
+        from videoocr.subtitle import Cue
+        self.regions.append(region)
+        if on_progress is not None:
+            on_progress(5.0)
+        return [Cue(1.0, 2.5, "吉米，大家都去赶集了"), Cue(3.0, 4.0, "桌上有水果，可以吃")]
+
+
+class TestOcrSource:
+    @pytest.fixture
+    def ocr_env(self, stub_environment, monkeypatch):
+        FakeReader.made = []
+        monkeypatch.setattr(pipeline.ocr_mod, "available", lambda: True)
+        monkeypatch.setattr(pipeline.ocr_mod, "SubtitleReader", FakeReader)
+        extracted = []
+        monkeypatch.setattr(pipeline.audio_mod, "extract_audio",
+                            lambda video, wav: extracted.append(video) or wav)
+        return stub_environment, extracted
+
+    def test_reads_subtitles_without_whisper_or_audio(self, ocr_env, folder):
+        created, extracted = ocr_env
+        settings = make_settings(folder, subtitle_source="ocr",
+                                 ocr_region=[0.1, 0.8, 0.8, 0.15])
+        summary = pipeline.run(settings)
+        assert len(summary.done) == 2
+        assert "instance" not in created          # không nạp Whisper
+        assert extracted == []                    # không tách audio
+        reader = FakeReader.made[0]
+        assert reader.language == "zh"
+        assert reader.regions[0] == pipeline.ocr_mod.Region(0.1, 0.8, 0.8, 0.15)
+        text = (folder / "phim1.srt").read_text(encoding="utf-8-sig")
+        assert "吉米，大家都去赶集了" in text and "00:00:01,000 --> 00:00:02,500" in text
+
+    def test_missing_rapidocr_stops_with_a_clear_message(self, ocr_env, folder, monkeypatch):
+        monkeypatch.setattr(pipeline.ocr_mod, "available", lambda: False)
+        with pytest.raises(RuntimeError, match="RapidOCR"):
+            pipeline.run(make_settings(folder, subtitle_source="ocr"))
+
+    def test_nothing_read_is_reported_per_video(self, ocr_env, folder, monkeypatch):
+        monkeypatch.setattr(FakeReader, "read", lambda self, video, region, on_progress=None: [])
+        summary = pipeline.run(make_settings(folder, subtitle_source="ocr"))
+        assert len(summary.failed) == 2
+        assert "vùng phụ đề" in summary.failed[0][1]

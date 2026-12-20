@@ -30,7 +30,9 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
 from . import pipeline, rounded, theme
+from . import ocr as ocr_mod
 from . import separator as separator_mod
+from .region_picker import pick_region
 from .config import (
     CHINESE_VARIANTS,
     COMPUTE_TYPES,
@@ -100,8 +102,12 @@ def _shorten(text: str, limit: int) -> str:
     return text[: keep // 2] + "…" + text[-(keep - keep // 2):]
 
 
+# Nguồn chữ của chế độ phụ đề: (nhãn, mã trong cấu hình).
+SOURCES = [("Giọng nói (Whisper)", "speech"), ("Chữ in trên hình (OCR)", "ocr")]
+
+
 def steps_for(mode: str, translate: bool, summary: bool,
-              magazine: bool = False) -> list[tuple[str, str, bool]]:
+              magazine: bool = False, source: str = "speech") -> list[tuple[str, str, bool]]:
     """Các bước quy trình của một chế độ: (khoá, nhãn, có chạy không)."""
     if mode == "docx":
         return [
@@ -115,7 +121,7 @@ def steps_for(mode: str, translate: bool, summary: bool,
         ]
     return [
         ("scan", "Quét thư mục", True),
-        ("transcribe", "Nhận dạng lời nói", True),
+        ("transcribe", "Đọc chữ trên hình" if source == "ocr" else "Nhận dạng lời nói", True),
         ("translate", "Dịch sang tiếng Việt", translate),
         ("srt", "Ghi phụ đề .srt", True),
     ]
@@ -461,8 +467,25 @@ class App(ttk.Frame):
                              state="readonly", width=30, style="Card.TCombobox")
         combo.grid(row=0, column=1, sticky="w")
         combo.bind("<<ComboboxSelected>>", lambda _e: self._on_language_change("srt"))
+        ttk.Label(card, text="Lấy chữ từ", style="CardMuted.TLabel").grid(
+            row=1, column=0, sticky="w", padx=(0, 10), pady=(8, 0))
+        source_row = ttk.Frame(card, style="OnCard.TFrame")
+        source_row.grid(row=1, column=1, columnspan=3, sticky="w", pady=(8, 0))
+        self.var_source = tk.StringVar(value=SOURCES[0][0])
+        combo = ttk.Combobox(source_row, textvariable=self.var_source,
+                             values=[label for label, _ in SOURCES], state="readonly",
+                             width=30, style="Card.TCombobox")
+        combo.grid(row=0, column=0, sticky="w")
+        combo.bind("<<ComboboxSelected>>", lambda _e: self._apply_source())
+        self.btn_region = ttk.Button(source_row, text="Chọn vùng phụ đề...",
+                                     command=self._pick_region, style="CardRounded.TButton")
+        self.btn_region.grid(row=0, column=1, sticky="w", padx=(12, 0))
+        self.var_region = tk.StringVar()
+        ttk.Label(source_row, textvariable=self.var_region, style="CardMuted.TLabel").grid(
+            row=0, column=2, sticky="w", padx=(10, 0))
+        self.ocr_region = ocr_mod.Region()
         checks = ttk.Frame(card, style="OnCard.TFrame")
-        checks.grid(row=1, column=0, columnspan=4, sticky="w", pady=(8, 0))
+        checks.grid(row=2, column=0, columnspan=4, sticky="w", pady=(8, 0))
         self.var_translate = tk.BooleanVar(value=False)
         ttk.Checkbutton(checks, text="Dịch sang tiếng Việt", variable=self.var_translate,
                         style="OnCard.TCheckbutton").grid(row=0, column=0, sticky="w")
@@ -475,7 +498,7 @@ class App(ttk.Frame):
                                         style="CardRounded.TButton")
         self.btn_translate.grid(row=0, column=3, sticky="e", padx=(12, 0))
         self.lbl_advice_srt = ttk.Label(card, style="CardHint.TLabel", justify="left")
-        self.lbl_advice_srt.grid(row=2, column=0, columnspan=4, sticky="ew", pady=(4, 0))
+        self.lbl_advice_srt.grid(row=3, column=0, columnspan=4, sticky="ew", pady=(4, 0))
         self._wrap(self.lbl_advice_srt)
 
         # --- Văn bản ---
@@ -981,7 +1004,42 @@ class App(ttk.Frame):
             return
         self.sidebar.set_steps(steps_for(self.mode, self.var_translate.get(),
                                          self.var_doc_summary.get(),
-                                         self.var_doc_magazine.get()))
+                                         self.var_doc_magazine.get(), self._source()))
+
+    # ----- nguồn phụ đề ---------------------------------------------------
+
+    def _source(self) -> str:
+        return dict(SOURCES).get(self.var_source.get(), "speech")
+
+    def _apply_source(self) -> None:
+        """Nút khoanh vùng chỉ dùng được khi đọc chữ trên hình."""
+        ocr_on = self._source() == "ocr"
+        self.btn_region.state(["!disabled"] if ocr_on else ["disabled"])
+        self.var_region.set(self.ocr_region.describe() if ocr_on else "")
+        self._refresh_steps()
+        self._refresh_advice()
+
+    def _region_video(self) -> Path | None:
+        """Video để lấy khung hình: video đầu tiên đang tích trong bảng."""
+        keys = [key for key in self._mode_keys() if key not in self.unpicked] or self._mode_keys()
+        return Path(keys[0]) if keys else None
+
+    def _pick_region(self) -> None:
+        video = self._region_video()
+        if video is None:
+            messagebox.showinfo("Chọn vùng phụ đề", "Chọn thư mục có video trước đã.",
+                                parent=self.master)
+            return
+        try:
+            chosen = pick_region(self.master, video, self.ocr_region,
+                                 dict(LANGUAGES).get(self.var_language.get()))
+        except ocr_mod.OCRError as exc:
+            messagebox.showerror("Chọn vùng phụ đề", str(exc), parent=self.master)
+            return
+        if chosen is not None:
+            self.ocr_region = chosen
+            self.var_region.set(chosen.describe())
+            self._log(f"Vùng phụ đề: {chosen.describe()}.")
 
     # ----- quét thư mục ---------------------------------------------------
 
@@ -1463,6 +1521,9 @@ class App(ttk.Frame):
         self.var_vad.set(s.vad_filter)
         self.var_gap_fill.set(s.vad_gap_fill)
         self.var_separate.set(s.vocal_separation)
+        self.var_source.set(next((label for label, code in SOURCES
+                                  if code == s.subtitle_source), SOURCES[0][0]))
+        self.ocr_region = ocr_mod.Region.from_list(s.ocr_region)
         self.var_filter.set(s.filter_hallucinations)
         self.var_model_dir.set(s.model_dir)
         self.var_translate.set(s.translate_enabled)
@@ -1496,6 +1557,7 @@ class App(ttk.Frame):
             var.trace_add("write", lambda *_: self._refresh_steps())
         self._apply_provider()
         self._apply_mode()
+        self._apply_source()
         self._refresh_advice()
 
     def _collect_settings(self) -> Settings:
@@ -1512,6 +1574,8 @@ class App(ttk.Frame):
         s.vad_filter = self.var_vad.get()
         s.vad_gap_fill = self.var_gap_fill.get()
         s.vocal_separation = self.var_separate.get()
+        s.subtitle_source = self._source()
+        s.ocr_region = self.ocr_region.to_list()
         s.filter_hallucinations = self.var_filter.get()
         s.model_dir = self.var_model_dir.get().strip()
         s.translate_enabled = self.var_translate.get()
@@ -1545,6 +1609,13 @@ class App(ttk.Frame):
             not self.keys_hidden and self.keys_box.get("1.0", "end").strip())
 
         text, level = model_advice(dict(LANGUAGES).get(self.var_language.get()), model)
+        if self._source() == "ocr":
+            text, level = ("Đọc phụ đề in sẵn trên hình, không nghe tiếng. Khoanh vùng phụ đề "
+                           "một lần cho cả thư mục; chỉ giữ dòng đúng Ngôn ngữ nói, nên dòng "
+                           "dịch kèm bên dưới (tiếng Anh, Bồ Đào Nha...) tự bị bỏ.",
+                           "info" if ocr_mod.available() else "warn")
+            if not ocr_mod.available():
+                text = "Chưa cài RapidOCR. " + ocr_mod.INSTALL_HINT
         if self.var_translate.get() and not has_keys:
             text, level = ("Bật dịch nhưng chưa có API key Gemini. Thêm ở trang Mô hình AI, "
                            "hoặc chọn LLM trên máy.", "warn")
@@ -1644,7 +1715,7 @@ class App(ttk.Frame):
         self.var_status.set(status)
         self._start_clock()
         self.sidebar.set_steps(steps_for(mode, settings.translate_enabled, settings.doc_summary,
-                                         settings.doc_magazine))
+                                         settings.doc_magazine, settings.subtitle_source))
         self._step("scan")
 
         def work() -> None:

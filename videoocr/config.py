@@ -165,6 +165,10 @@ class Settings:
     vad_gap_fill: bool = True
     # Tách giọng khỏi nhạc nền trước khi nhận dạng. Cần cài thêm setup_tach_nen.bat.
     vocal_separation: bool = False
+    # Nguồn phụ đề: "speech" nghe bằng Whisper, "ocr" đọc chữ in trên hình.
+    subtitle_source: str = "speech"
+    # Vùng phụ đề trên hình (x, y, rộng, cao) theo tỉ lệ khung hình.
+    ocr_region: list[float] = field(default_factory=lambda: [0.05, 0.75, 0.90, 0.22])
     overwrite: bool = False       # mặc định bỏ qua video đã có .srt
     chinese_variant: str = "s"    # s | t | none
     initial_prompt: str = DEFAULT_ZH_PROMPT
