@@ -38,7 +38,7 @@ Chạy **`run.bat`** để mở cửa sổ.
 Thanh bên trái chọn chế độ **Phụ đề** hoặc **Văn bản**. Ngay dưới là **Quy trình**,
 tức các bước của chế độ đang chọn; lúc chạy, bước đang làm sáng lên, bước xong có
 dấu tích. Cuối thanh bên là hai trang cài đặt: **Nhận dạng giọng nói** (model,
-card đồ hoạ) và **Gemini AI** (API key, lời dặn cho AI).
+card đồ hoạ) và **Mô hình AI** (Gemini hoặc LLM chạy trên máy, lời dặn cho AI).
 
 Chọn thư mục chứa video rồi bấm **Tạo phụ đề** hoặc **Tạo tài liệu** ở thẻ Tiến độ.
 
@@ -129,7 +129,8 @@ C:\Users\<tên>\.cache\huggingface\hub
 
 ## Dịch sang tiếng Việt bằng Gemini
 
-Ở chế độ Phụ đề, tích **"Dịch sang tiếng Việt"**, dán API key ở trang Gemini AI rồi chạy như bình thường.
+Ở chế độ Phụ đề, tích **"Dịch sang tiếng Việt"**, dán API key ở trang Mô hình AI rồi chạy như bình thường.
+Không muốn dùng Gemini thì xem [LLM chạy trên máy](#llm-chạy-trên-máy-lm-studio-ollama).
 
 Kết quả cuối cùng là **một file `.srt` tiếng Việt duy nhất**:
 
@@ -209,7 +210,8 @@ ra màn hình.
 
 ## Văn bản: chép lời thành tài liệu Word
 
-Chọn **Văn bản** ở thanh bên, dán API key Gemini ở trang **Gemini AI**, rồi bấm
+Chọn **Văn bản** ở thanh bên, dán API key Gemini ở trang **Mô hình AI** (hoặc chọn
+LLM chạy trên máy), rồi bấm
 **Tạo tài liệu**. Mỗi video ra hai file nằm cạnh nó:
 
 ```
@@ -267,7 +269,7 @@ Trình bày theo lối bài tạp chí:
 Nếu thấy chỗ nào máy nghe sai, sửa thẳng trong file `.txt` rồi bấm **Biên tập lại
 từ .txt**. App không nhận dạng lại mà chỉ chạy lại bước AI và ghi đè `.docx`.
 
-Ô **Biên tập văn bản** ở trang Gemini AI là chỗ ghi tên riêng, thuật ngữ hay bị
+Ô **Biên tập văn bản** ở trang Mô hình AI là chỗ ghi tên riêng, thuật ngữ hay bị
 nghe sai (mỗi dòng một mục). AI sẽ theo đó mà viết cho đúng.
 
 Nếu bước AI hỏng giữa chừng (hết hạn mức, mất mạng), file `.txt` vẫn còn. Chạy lại
@@ -280,6 +282,36 @@ khiến Whisper **đọc lặp lại chính câu mồi đó và đè lên lời 
 một phút nội dung. Bỏ câu mồi thì bản chép lời đủ và vẫn có dấu câu. Câu rác
 "Hãy subscribe cho kênh Ghiền Mì Gõ…" mà Whisper hay chèn vào đoạn nhạc nền cũng
 được lọc bỏ.
+
+## LLM chạy trên máy (LM Studio, Ollama)
+
+Thay vì Gemini, phần dịch phụ đề và biên tập văn bản có thể chạy bằng model ngay
+trên máy: không cần API key, không tốn hạn mức, chữ không rời khỏi máy.
+
+1. Cài [LM Studio](https://lmstudio.ai), tải một model chat (ví dụ Gemma hoặc Qwen).
+2. Trong LM Studio vào **Developer**, bật **Start Server** (mặc định cổng 1234).
+3. Trong app, trang **Mô hình AI**, chọn **Trên máy: LM Studio, Ollama**. Bấm
+   **Kiểm tra kết nối**, rồi **Lấy danh sách** để chọn model. Để trống ô model thì
+   dùng model đang nạp; LM Studio tự nạp model được chọn nếu nó chưa nạp.
+
+Ollama cũng dùng được: đổi địa chỉ thành `http://localhost:11434/v1`. Máy chủ nào có
+API kiểu OpenAI (`/v1/chat/completions`) như llama.cpp server, vLLM cũng được.
+
+Cần biết trước:
+
+- **Chậm hơn Gemini nhiều.** Model trên máy để ngữ cảnh ngắn (LM Studio mặc định
+  vài nghìn token), nên app gửi mỗi lần ít hơn: khoảng 2.500 chữ cái cho biên tập,
+  50 dòng cho dịch phụ đề. Gửi vẫn quá dài thì máy chủ báo lỗi độ dài ngữ cảnh, app
+  tự chia đôi rồi gửi lại. Tăng *Context Length* khi nạp model trong LM Studio sẽ
+  đỡ phải chia.
+- **Model nhỏ biên tập tiếng Việt kém hơn.** App vẫn đo lại từng đoạn như với
+  Gemini: phần nào AI thêm hay bớt quá nhiều chữ thì giữ nguyên bản chép lời. Model
+  càng nhỏ thì càng nhiều phần phải giữ nguyên.
+- Whisper và LLM cùng dùng card đồ hoạ. Card ít VRAM thì nên nạp model nhỏ, hoặc
+  chạy chép lời trước rồi dùng **Biên tập lại từ .txt** sau khi đã nạp LLM.
+
+Kết quả JSON được ép theo schema (`response_format: json_schema`). Máy chủ nào
+không hỗ trợ thì app gửi lại kiểu thường kèm lời dặn chỉ trả JSON.
 
 ## Gộp video
 
@@ -323,6 +355,11 @@ REM Văn bản: chép lời tiếng Việt, AI biên tập, xuất .docx có tra
 videoocr.bat "D:\Bai giang" --docx --gemini-key AIza...
 videoocr.bat "D:\Bai giang" --docx --no-summary
 videoocr.bat "D:\Bai giang" --docx-from-txt        REM biên tập lại từ .txt đã sửa tay
+
+REM Dùng LLM trên máy (LM Studio) thay cho Gemini
+videoocr.bat "D:\Bai giang" --docx --ai local
+videoocr.bat "D:\Phim" --translate --local-model qwen3-14b
+videoocr.bat "D:\Phim" --translate --local-url http://localhost:11434/v1 --local-model llama3
 ```
 
 `videoocr.bat --help` để xem toàn bộ tham số.
@@ -387,7 +424,8 @@ videoocr/
   pipeline.py     Điều phối toàn bộ, phát sự kiện tiến trình
   translator.py   Gọi Gemini (xoay vòng API key) và dịch phụ đề tiếng Việt
   transcript.py   Nối khối phụ đề thành từng câu cho file .txt
-  editor.py       Nhờ Gemini biên tập, đo độ trung thành, tóm tắt ý chính
+  localllm.py     Gọi LLM trên máy (LM Studio, Ollama) qua API kiểu OpenAI
+  editor.py       Nhờ AI biên tập, đo độ trung thành, tóm tắt ý chính
   document.py     Dựng file .docx bằng python-docx
   merger.py       Gộp nhiều video thành một file bằng ffmpeg
   theme.py        Bảng màu, font, kiểu widget

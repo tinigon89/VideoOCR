@@ -112,3 +112,16 @@ class TestDocumentDefaults:
         path = tmp_path / "settings.json"
         path.write_text('{"panel_options_open": false, "language": "en"}', encoding="utf-8")
         assert Settings.load(path).language == "en"
+
+
+class TestAiProvider:
+    def test_gemini_stays_default_and_lm_studio_address_is_ready(self):
+        settings = Settings()
+        assert settings.ai_provider == "gemini"
+        assert settings.local_url == "http://localhost:1234/v1"
+        assert settings.local_model == ""
+
+    def test_old_settings_without_provider_keep_gemini(self, tmp_path):
+        path = tmp_path / "settings.json"
+        path.write_text('{"gemini_model": "gemini-2.5-pro"}', encoding="utf-8")
+        assert Settings.load(path).ai_provider == "gemini"

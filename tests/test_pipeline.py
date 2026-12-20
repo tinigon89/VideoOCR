@@ -608,3 +608,31 @@ class TestDocuments:
         events = []
         pipeline.run_documents(doc_settings(folder, doc_summary=False), emit=events.append)
         assert "summary" not in {e.stage for e in events if e.kind == "stage"}
+
+
+class TestLocalAi:
+    """Chọn LLM trên máy: không cần API key, gửi mỗi lần ít chữ hơn."""
+
+    def test_editor_uses_local_client_with_small_chunks(self, folder):
+        from videoocr.localllm import EDIT_CHUNK_CHARS, LocalClient
+        settings = make_settings(folder, ai_provider="local", gemini_keys=[],
+                                 local_url="localhost:1234", local_model="gemma")
+        editor = pipeline._make_editor(settings, lambda event: None)
+        assert isinstance(editor.client, LocalClient)
+        assert editor.client.model == "gemma"
+        assert editor.client.base_url == "http://localhost:1234/v1"
+        assert editor.chunk_chars == EDIT_CHUNK_CHARS
+
+    def test_translator_needs_no_key(self, folder):
+        from videoocr.localllm import LocalTranslator
+        events = []
+        settings = make_settings(folder, translate_enabled=True, ai_provider="local",
+                                 gemini_keys=[], local_model="qwen")
+        translator = pipeline._make_translator(settings, events.append)
+        assert isinstance(translator, LocalTranslator)
+        assert any("qwen" in e.message for e in events)
+
+    def test_gemini_without_keys_still_skips_translation(self, folder):
+        events = []
+        settings = make_settings(folder, translate_enabled=True, gemini_keys=[])
+        assert pipeline._make_translator(settings, events.append) is None

@@ -1,4 +1,4 @@
-"""Nhờ Gemini biên tập bản chép lời thành văn bản đọc được, rồi tóm tắt ý chính.
+"""Nhờ AI (Gemini hoặc LLM trên máy) biên tập bản chép lời thành văn bản đọc được, rồi tóm tắt ý chính.
 
 Biên tập ở đây nghĩa hẹp: sửa chính tả, dấu câu, viết hoa, gộp câu thành đoạn.
 Không thêm ý, không lược bớt, không viết lại theo giọng khác. Model ngôn ngữ
@@ -234,9 +234,13 @@ def plain_paragraphs(lines: list[str],
 # ----- biên tập -----------------------------------------------------------
 
 class DocumentEditor:
-    def __init__(self, client: GeminiClient, notes: str = "") -> None:
+    def __init__(self, client: GeminiClient, notes: str = "",
+                 chunk_chars: int | None = None) -> None:
+        # client: GeminiClient hoặc localllm.LocalClient - chỉ cần _call().
         self.client = client
         self.notes = (notes or "").strip()
+        # None = đọc CHUNK_CHARS lúc chạy (để test vá được).
+        self.chunk_chars = chunk_chars
         self.report = EditReport()
 
     def _notes_block(self) -> str:
@@ -254,7 +258,7 @@ class DocumentEditor:
         try:
             data = json.loads(raw)
         except ValueError as exc:
-            raise ResponseTruncated("Gemini trả về JSON hỏng.") from exc
+            raise ResponseTruncated("AI trả về JSON hỏng.") from exc
         paragraphs = [" ".join(str(p).split()) for p in data.get("doan", [])]
         return [p for p in paragraphs if p]
 
@@ -286,7 +290,7 @@ class DocumentEditor:
         except ResponseTruncated:
             size = sum(len(line) for line in lines)
             if len(lines) < 2 or size <= MIN_SPLIT_CHARS:
-                raise TranslationError("Gemini vẫn trả lời cụt dù phần gửi đã rất ngắn.")
+                raise TranslationError("AI vẫn trả lời cụt dù phần gửi đã rất ngắn.")
         log(f"{label}: câu trả lời bị cắt cụt, chia đôi gửi lại.", "warn")
         middle = len(lines) // 2
         first = self._edit_adaptive(lines[:middle], previous, log, label)
@@ -298,7 +302,7 @@ class DocumentEditor:
              should_cancel: Callable[[], bool] | None = None) -> list[str]:
         """Biên tập cả bản chép lời, trả về danh sách đoạn văn."""
         log = log or (lambda message, level: None)
-        chunks = chunk_lines(lines, CHUNK_CHARS)
+        chunks = chunk_lines(lines, self.chunk_chars or CHUNK_CHARS)
         paragraphs: list[str] = []
         for number, chunk in enumerate(chunks, start=1):
             if should_cancel is not None and should_cancel():
@@ -323,7 +327,7 @@ class DocumentEditor:
         try:
             data = json.loads(raw)
         except ValueError as exc:
-            raise TranslationError("Gemini trả về phần tóm tắt hỏng.") from exc
+            raise TranslationError("AI trả về phần tóm tắt hỏng.") from exc
 
         title = " ".join(str(data.get("tieu_de", "")).split()).strip("\"'“”")
         points = [" ".join(str(p).split()) for p in data.get("y_chinh", [])]

@@ -42,6 +42,8 @@ from .config import (
 )
 from .merger import MergeCancelled, default_output, inspect, merge
 from .scanner import Entry, format_size, has_subtitle, scan_entries
+from .localllm import DEFAULT_URL as LOCAL_URL
+from .localllm import check_server, list_local_models
 from .translator import SUGGESTED_MODELS, check_key, fetch_models
 
 POLL_INTERVAL_MS = 100
@@ -68,8 +70,9 @@ PAGES = {
              ".docx có trang tóm tắt ý chính ở cuối."),
     "asr": ("Nhận dạng giọng nói",
             "Model Whisper và phần cứng. Dùng chung cho cả hai chế độ."),
-    "gemini": ("Gemini AI",
-               "API key và lời dặn cho AI. Dùng để dịch phụ đề và biên tập văn bản."),
+    "gemini": ("Mô hình AI",
+               "Gemini hoặc LLM chạy trên máy (LM Studio, Ollama), và lời dặn cho AI. "
+               "Dùng để dịch phụ đề và biên tập văn bản."),
 }
 
 START_LABEL = {"srt": "Tạo phụ đề", "docx": "Tạo tài liệu"}
@@ -194,7 +197,7 @@ class Sidebar(tk.Frame):
         self.rowconfigure(row + 2, weight=1)
         row = self._group(row + 3, "Cài đặt")
         for key, title, detail in (("asr", "Nhận dạng giọng nói", "model, card đồ hoạ"),
-                                   ("gemini", "Gemini AI", "API key, lời dặn cho AI")):
+                                   ("gemini", "Mô hình AI", "Gemini hoặc LM Studio")):
             item = NavItem(self, title, detail, fonts, lambda k=key: on_nav(k))
             item.grid(row=row, column=0, sticky="ew")
             self.items[key] = item
@@ -300,6 +303,7 @@ class App(ttk.Frame):
         self.events: queue.Queue[pipeline.Event] = queue.Queue()
         self.scan_results: queue.Queue[tuple[int, list[Entry] | Exception]] = queue.Queue()
         self.model_results: queue.Queue[tuple[list[str], str] | Exception] = queue.Queue()
+        self.local_results: queue.Queue[list[str] | Exception] = queue.Queue()
         self.cancel = threading.Event()
         self.worker: threading.Thread | None = None
         # Mỗi lần quét mang một số thứ tự; kết quả của lần quét cũ bị bỏ qua.
@@ -642,42 +646,26 @@ class App(ttk.Frame):
         page.columnconfigure(1, weight=1, uniform="half")
         page.rowconfigure(1, weight=1)
 
-        # --- key và model ---
+        # --- nguồn AI: Gemini hoặc LLM trên máy ---
         card = self._card(page, padding=(18, 14, 18, 16))
         card.grid(row=0, column=0, columnspan=2, sticky="ew")
-        card.columnconfigure(1, weight=1)
-        ttk.Label(card, text="API key", style="CardTitle.TLabel").grid(
-            row=0, column=0, columnspan=3, sticky="w", pady=(0, 8))
-        keys = ttk.Frame(card, style="OnCard.TFrame")
-        keys.grid(row=1, column=0, columnspan=3, sticky="ew")
-        keys.columnconfigure(0, weight=1)
-        self.keys_box = self._text(keys, height=3, mono=True)
-        self.keys_box.grid(row=0, column=0, sticky="ew")
-        self._scrollbar(keys, self.keys_box).grid(row=0, column=1, sticky="ns")
-        self.btn_eye = ttk.Button(keys, text="Hiện key", width=10, style="CardRounded.TButton",
-                                  command=self._toggle_key_visibility)
-        self.btn_eye.grid(row=0, column=2, sticky="n", padx=(8, 0))
-        hint = ttk.Label(card, style="CardHint.TLabel", justify="left", text=(
-            "Mỗi dòng một key, tạo miễn phí tại aistudio.google.com/apikey. Hết hạn mức thì "
-            "tự chuyển key kế tiếp. Google tính hạn mức theo project, nên nhiều key cùng "
-            "project vẫn chung quota."))
-        hint.grid(row=2, column=0, columnspan=3, sticky="ew", pady=(5, 12))
-        self._wrap(hint)
+        card.columnconfigure(0, weight=1)
+        head = ttk.Frame(card, style="OnCard.TFrame")
+        head.grid(row=0, column=0, sticky="ew", pady=(0, 8))
+        ttk.Label(head, text="Nguồn AI", style="CardTitle.TLabel").grid(
+            row=0, column=0, sticky="w", padx=(0, 18))
+        self.var_provider = tk.StringVar(value="gemini")
+        for column, (value, label) in enumerate((
+                ("gemini", "Gemini (Google)"),
+                ("local", "Trên máy: LM Studio, Ollama")), start=1):
+            ttk.Radiobutton(head, text=label, value=value, variable=self.var_provider,
+                            style="OnCard.TRadiobutton",
+                            command=self._apply_provider).grid(
+                row=0, column=column, sticky="w", padx=(0, 16))
 
-        ttk.Label(card, text="Model", style="CardMuted.TLabel").grid(row=3, column=0, sticky="w")
-        bottom = ttk.Frame(card, style="OnCard.TFrame")
-        bottom.grid(row=3, column=1, columnspan=2, sticky="ew", padx=(10, 0))
-        self.var_gemini_model = tk.StringVar(value=DEFAULT_GEMINI_MODEL)
-        self.combo_gemini = ttk.Combobox(bottom, textvariable=self.var_gemini_model,
-                                         values=SUGGESTED_MODELS, width=28,
-                                         style="Card.TCombobox")
-        self.combo_gemini.grid(row=0, column=0)
-        self.btn_models = ttk.Button(bottom, text="Lấy danh sách", style="CardRounded.TButton",
-                                     command=self._refresh_models)
-        self.btn_models.grid(row=0, column=1, padx=(8, 6))
-        self.btn_check_keys = ttk.Button(bottom, text="Kiểm tra key",
-                                         style="CardRounded.TButton", command=self._check_keys)
-        self.btn_check_keys.grid(row=0, column=2)
+        self.gemini_box = self._build_gemini_box(card)
+        self.local_box = self._build_local_box(card)
+        self._apply_provider()
 
         # --- dịch phụ đề ---
         card = self._card(page, padding=(18, 14, 18, 16))
@@ -726,6 +714,82 @@ class App(ttk.Frame):
         self.notes_box = self._text(card, height=4)
         self.notes_box.grid(row=2, column=0, sticky="nsew")
         return page
+
+    def _build_gemini_box(self, card) -> ttk.Frame:
+        box = ttk.Frame(card, style="OnCard.TFrame")
+        box.columnconfigure(1, weight=1)
+        keys = ttk.Frame(box, style="OnCard.TFrame")
+        keys.grid(row=0, column=0, columnspan=3, sticky="ew")
+        keys.columnconfigure(0, weight=1)
+        self.keys_box = self._text(keys, height=3, mono=True)
+        self.keys_box.grid(row=0, column=0, sticky="ew")
+        self._scrollbar(keys, self.keys_box).grid(row=0, column=1, sticky="ns")
+        self.btn_eye = ttk.Button(keys, text="Hiện key", width=10, style="CardRounded.TButton",
+                                  command=self._toggle_key_visibility)
+        self.btn_eye.grid(row=0, column=2, sticky="n", padx=(8, 0))
+        hint = ttk.Label(box, style="CardHint.TLabel", justify="left", text=(
+            "API key, mỗi dòng một key, tạo miễn phí tại aistudio.google.com/apikey. Hết "
+            "hạn mức thì tự chuyển key kế tiếp. Google tính hạn mức theo project, nên nhiều "
+            "key cùng project vẫn chung quota."))
+        hint.grid(row=1, column=0, columnspan=3, sticky="ew", pady=(5, 12))
+        self._wrap(hint)
+
+        ttk.Label(box, text="Model", style="CardMuted.TLabel").grid(row=2, column=0, sticky="w")
+        bottom = ttk.Frame(box, style="OnCard.TFrame")
+        bottom.grid(row=2, column=1, columnspan=2, sticky="ew", padx=(10, 0))
+        self.var_gemini_model = tk.StringVar(value=DEFAULT_GEMINI_MODEL)
+        self.combo_gemini = ttk.Combobox(bottom, textvariable=self.var_gemini_model,
+                                         values=SUGGESTED_MODELS, width=28,
+                                         style="Card.TCombobox")
+        self.combo_gemini.grid(row=0, column=0)
+        self.btn_models = ttk.Button(bottom, text="Lấy danh sách", style="CardRounded.TButton",
+                                     command=self._refresh_models)
+        self.btn_models.grid(row=0, column=1, padx=(8, 6))
+        self.btn_check_keys = ttk.Button(bottom, text="Kiểm tra key",
+                                         style="CardRounded.TButton", command=self._check_keys)
+        self.btn_check_keys.grid(row=0, column=2)
+        return box
+
+    def _build_local_box(self, card) -> ttk.Frame:
+        box = ttk.Frame(card, style="OnCard.TFrame")
+        box.columnconfigure(3, weight=1)       # nút nằm sát ô nhập
+        ttk.Label(box, text="Địa chỉ", style="CardMuted.TLabel").grid(row=0, column=0, sticky="w")
+        self.var_local_url = tk.StringVar(value=LOCAL_URL)
+        ttk.Entry(box, textvariable=self.var_local_url, width=34, style="Card.TEntry").grid(
+            row=0, column=1, sticky="w", padx=(10, 8))
+        self.btn_check_local = ttk.Button(box, text="Kiểm tra kết nối",
+                                          style="CardRounded.TButton",
+                                          command=self._check_local)
+        self.btn_check_local.grid(row=0, column=2, sticky="w")
+
+        ttk.Label(box, text="Model", style="CardMuted.TLabel").grid(
+            row=1, column=0, sticky="w", pady=(10, 0))
+        self.var_local_model = tk.StringVar(value="")
+        self.combo_local = ttk.Combobox(box, textvariable=self.var_local_model, width=34,
+                                        style="Card.TCombobox")
+        self.combo_local.grid(row=1, column=1, sticky="w", padx=(10, 8), pady=(10, 0))
+        self.btn_local_models = ttk.Button(box, text="Lấy danh sách",
+                                           style="CardRounded.TButton",
+                                           command=self._refresh_local_models)
+        self.btn_local_models.grid(row=1, column=2, sticky="ew", pady=(10, 0))
+
+        hint = ttk.Label(box, style="CardHint.TLabel", justify="left", text=(
+            "Mở LM Studio, vào Developer và bật Start Server; Ollama thì dùng địa chỉ "
+            "http://localhost:11434/v1. Để trống ô model thì dùng model đang nạp. Không cần "
+            "API key, chữ không rời khỏi máy, nhưng chậm hơn Gemini và model nhỏ biên tập "
+            "tiếng Việt kém hơn: phần nào AI sửa quá tay vẫn giữ nguyên bản chép lời."))
+        hint.grid(row=2, column=0, columnspan=4, sticky="ew", pady=(10, 0))
+        self._wrap(hint)
+        return box
+
+    def _apply_provider(self) -> None:
+        local = self.var_provider.get() == "local"
+        (self.gemini_box if local else self.local_box).grid_remove()
+        (self.local_box if local else self.gemini_box).grid(row=1, column=0, sticky="ew")
+        self._refresh_advice()
+
+    def _uses_local(self) -> bool:
+        return self.var_provider.get() == "local"
 
     def _build_progress_card(self, parent) -> None:
         """Thẻ Tiến độ - thứ người dùng nhìn suốt hàng giờ khi để app chạy."""
@@ -1157,6 +1221,46 @@ class App(ttk.Frame):
             self.var_gemini_model.set(models[0])
             self._log(f"'{current}' không có trong danh sách, đã chọn {models[0]}.", "warn")
 
+    def _refresh_local_models(self) -> None:
+        url = self.var_local_url.get().strip() or LOCAL_URL
+        self.btn_local_models.configure(state="disabled")
+        self._log(f"Đang hỏi danh sách model ở {url}…")
+
+        def work() -> None:
+            try:
+                self.local_results.put(list_local_models(url))
+            except Exception as exc:
+                self.local_results.put(exc)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _apply_local_models(self, result: list[str] | Exception) -> None:
+        self.btn_local_models.configure(state="normal")
+        if isinstance(result, Exception):
+            self._log(f"Không lấy được danh sách model: {result}", "error")
+            return
+        models = list(result)
+        self.combo_local.configure(values=models)
+        if not models:
+            self._log("Máy chủ chưa có model chat nào. Tải một model trong LM Studio.", "warn")
+            return
+        self._log(f"Có {len(models)} model trên máy. Model đang nạp (nếu có) đứng đầu.",
+                  "success")
+        if not self.var_local_model.get().strip():
+            self.var_local_model.set(models[0])
+
+    def _check_local(self) -> None:
+        url = self.var_local_url.get().strip() or LOCAL_URL
+        self.btn_check_local.configure(state="disabled")
+        self._log(f"Đang kiểm tra {url}…")
+
+        def work() -> None:
+            ok, note = check_server(url)
+            self.events.put(pipeline.Event(kind="local_checked",
+                                           level="success" if ok else "error", message=note))
+
+        threading.Thread(target=work, daemon=True).start()
+
     def _check_keys(self) -> None:
         keys = self._read_keys()
         if not keys:
@@ -1198,6 +1302,9 @@ class App(ttk.Frame):
         self.var_keep_stt.set(s.keep_stt)
         self.var_translate_batch.set(s.translate_batch_size)
         self.var_gemini_model.set(s.gemini_model or DEFAULT_GEMINI_MODEL)
+        self.var_provider.set("local" if s.ai_provider == "local" else "gemini")
+        self.var_local_url.set(s.local_url or LOCAL_URL)
+        self.var_local_model.set(s.local_model)
         self.var_doc_summary.set(s.doc_summary)
 
         self.prompt_box.delete("1.0", "end")
@@ -1215,10 +1322,11 @@ class App(ttk.Frame):
             CHINESE_VARIANTS[0][0]))
 
         for var in (self.var_language, self.var_doc_language, self.var_model,
-                    self.var_translate, self.var_gemini_model):
+                    self.var_translate, self.var_gemini_model, self.var_provider):
             var.trace_add("write", lambda *_: self._refresh_advice())
         for var in (self.var_translate, self.var_doc_summary):
             var.trace_add("write", lambda *_: self._refresh_steps())
+        self._apply_provider()
         self._apply_mode()
         self._refresh_advice()
 
@@ -1244,6 +1352,9 @@ class App(ttk.Frame):
             s.translate_batch_size = 200
         s.gemini_keys = self._read_keys()
         s.gemini_model = self.var_gemini_model.get().strip() or DEFAULT_GEMINI_MODEL
+        s.ai_provider = self.var_provider.get()
+        s.local_url = self.var_local_url.get().strip() or LOCAL_URL
+        s.local_model = self.var_local_model.get().strip()
         s.translate_prompt = self.prompt_box.get("1.0", "end").strip()
         s.language = dict(LANGUAGES).get(self.var_language.get())
         s.doc_language = dict(LANGUAGES).get(self.var_doc_language.get())
@@ -1259,12 +1370,13 @@ class App(ttk.Frame):
         if not hasattr(self, "lbl_advice_docx"):
             return
         model = self.var_model.get()
-        has_keys = bool(self._keys) or (not self.keys_hidden and
-                                        self.keys_box.get("1.0", "end").strip())
+        has_keys = self._uses_local() or bool(self._keys) or (
+            not self.keys_hidden and self.keys_box.get("1.0", "end").strip())
 
         text, level = model_advice(dict(LANGUAGES).get(self.var_language.get()), model)
         if self.var_translate.get() and not has_keys:
-            text, level = "Bật dịch nhưng chưa có API key Gemini. Thêm ở trang Gemini AI.", "warn"
+            text, level = ("Bật dịch nhưng chưa có API key Gemini. Thêm ở trang Mô hình AI, "
+                           "hoặc chọn LLM trên máy.", "warn")
         self.lbl_advice_srt.configure(
             text=text, style="CardWarn.TLabel" if level == "warn" else "CardHint.TLabel")
 
@@ -1274,7 +1386,8 @@ class App(ttk.Frame):
                     "AI không được thêm nội dung; phần nào lệch nhiều so với bản gốc sẽ "
                     "giữ nguyên bản chép lời.")
         if not has_keys:
-            text, level = ("Cần API key Gemini để biên tập. Thêm ở trang Gemini AI.", "warn")
+            text, level = ("Cần API key Gemini để biên tập. Thêm ở trang Mô hình AI, hoặc "
+                           "chọn LLM trên máy.", "warn")
         self.lbl_advice_docx.configure(
             text=text, style="CardWarn.TLabel" if level == "warn" else "CardHint.TLabel")
 
@@ -1334,10 +1447,10 @@ class App(ttk.Frame):
         return True
 
     def _keys_ready(self, why: str) -> bool:
-        if self._read_keys():
+        if self._uses_local() or self._read_keys():
             return True
         messagebox.showerror("Chưa có API key", f"{why} cần API key Gemini. "
-                             "Dán key vào trang Gemini AI.")
+                             "Dán key vào trang Mô hình AI, hoặc chọn LLM chạy trên máy.")
         self._navigate("gemini")
         return False
 
@@ -1568,6 +1681,7 @@ class App(ttk.Frame):
             return  # cửa sổ đã đóng, đừng hẹn vòng kế tiếp
         for source, handler in ((self.scan_results, lambda r: self._apply_scan(*r)),
                                 (self.model_results, self._apply_models),
+                                (self.local_results, self._apply_local_models),
                                 (self.events, self._handle)):
             try:
                 while True:
@@ -1626,6 +1740,10 @@ class App(ttk.Frame):
 
         elif event.kind == "keys_checked":
             self.btn_check_keys.configure(state="normal")
+
+        elif event.kind == "local_checked":
+            self.btn_check_local.configure(state="normal")
+            self._log(event.message, event.level)
 
         elif event.kind == "file_done":
             self.bar_file["value"] = 100

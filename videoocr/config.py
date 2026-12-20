@@ -182,6 +182,12 @@ class Settings:
     # Giữ lại bản nguyên ngữ .stt sau khi đã dịch xong.
     keep_stt: bool = False
 
+    # AI dùng để dịch và biên tập: "gemini" hoặc "local" (LM Studio, Ollama...
+    # chạy ngay trên máy, nói chuyện qua API kiểu OpenAI).
+    ai_provider: str = "gemini"
+    local_url: str = "http://localhost:1234/v1"
+    local_model: str = ""              # rỗng = model đang nạp trong LM Studio
+
     # Chế độ văn bản: chép lời ra .txt, nhờ Gemini biên tập rồi xuất .docx.
     doc_language: str | None = "vi"
     doc_summary: bool = True          # thêm trang tóm tắt ý chính ở cuối

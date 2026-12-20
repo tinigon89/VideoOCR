@@ -29,6 +29,7 @@ from .scanner import (
 )
 from .subtitle import Cue, build_cues, finalize_cues, parse_srt, render_srt, wrap_text
 from .transcriber import OutOfMemoryError, Transcriber, TranscriptionError
+from .localllm import EDIT_CHUNK_CHARS, LocalClient, LocalTranslator
 from .translator import GeminiClient, GeminiTranslator, TranslationError
 
 # SRT ghi kèm BOM để PotPlayer/MPC-HC trên Windows không đoán nhầm bảng mã
@@ -235,11 +236,24 @@ def _build_subtitle(words, language: str | None, settings: Settings) -> list[Cue
     )
 
 
+def _uses_local_ai(settings: Settings) -> bool:
+    return settings.ai_provider == "local"
+
+
 def _make_translator(settings: Settings, emit: Emit) -> GeminiTranslator | None:
     """Dựng bộ dịch nếu người dùng bật. Thiếu key thì báo và bỏ qua phần dịch."""
     if not settings.translate_enabled:
         return None
     try:
+        if _uses_local_ai(settings):
+            translator = LocalTranslator(
+                base_url=settings.local_url,
+                model=settings.local_model,
+                batch_size=settings.translate_batch_size,
+                instructions=settings.translate_prompt,
+            )
+            emit(Event(kind="log", message=f"Dịch tiếng Việt bằng {translator.describe()}."))
+            return translator
         translator = GeminiTranslator(
             keys=settings.gemini_keys,
             model=settings.gemini_model,
@@ -515,7 +529,7 @@ def translate_existing(
                    level="success", cues=count, translated="done", stage="translate",
                    message=f"{target.name} - {count} khối đã dịch · {_elapsed(file_started)}"))
 
-    emit(Event(kind="log", message=f"Tình trạng key: {translator.key_report()}"))
+    emit(Event(kind="log", message=f"Tình trạng AI: {translator.key_report()}"))
     level = _outcome_level(summary)
     emit(Event(kind="finished", level=level, message=(
         f"{'Đã dừng' if summary.cancelled else 'Dịch xong'}. "
@@ -638,7 +652,12 @@ def _promote(stt: Path, srt: Path, cues: list[Cue]) -> None:
 # ===== Chế độ văn bản: video -> .txt -> AI biên tập -> .docx ================
 
 def _make_editor(settings: Settings, emit: Emit) -> DocumentEditor:
-    """Bộ biên tập dùng chung key và model Gemini với phần dịch phụ đề."""
+    """Bộ biên tập dùng chung AI với phần dịch phụ đề (Gemini hoặc LLM trên máy)."""
+    if _uses_local_ai(settings):
+        client = LocalClient(base_url=settings.local_url, model=settings.local_model)
+        emit(Event(kind="log", mode="docx", message=f"AI biên tập bằng {client.describe()}."))
+        # Model trên máy để ngữ cảnh ngắn, gửi mỗi lần ít chữ hơn.
+        return DocumentEditor(client, notes=settings.doc_notes, chunk_chars=EDIT_CHUNK_CHARS)
     client = GeminiClient(keys=settings.gemini_keys, model=settings.gemini_model)
     emit(Event(kind="log", mode="docx", message=(
         f"AI biên tập bằng {client.model}, {len(client.pool)} API key."
@@ -756,7 +775,7 @@ def run_documents(
         editor = _make_editor(settings, emit)
     except TranslationError as exc:
         emit(Event(kind="finished", level="error", mode="docx",
-                   message=f"Không biên tập được: {exc} Nhập API key ở trang Gemini."))
+                   message=f"Không biên tập được: {exc} Xem lại trang Mô hình AI."))
         return summary
 
     need_model = any(job.needs_transcribe for job in todo)
@@ -855,7 +874,7 @@ def run_documents(
         emit(Event(kind="log", level="warn", mode="docx", message=(
             f"AI phải làm lại {report.retried} phần; {report.kept_raw} phần giữ nguyên "
             f"bản chép lời vì AI sửa quá tay.")))
-    emit(Event(kind="log", mode="docx", message=f"Tình trạng key: {editor.client.key_report()}"))
+    emit(Event(kind="log", mode="docx", message=f"Tình trạng AI: {editor.client.key_report()}"))
     emit(Event(kind="finished", level=_outcome_level(summary), mode="docx", message=(
         f"{'Đã dừng' if summary.cancelled else 'Hoàn tất'}. "
         f"Xong {len(summary.done)}, bỏ qua {len(summary.skipped)}, "

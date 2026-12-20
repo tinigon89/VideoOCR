@@ -270,3 +270,10 @@ def _checks(style: ttk.Style) -> None:
     style.configure("OnCard.TCheckbutton", background=PANEL, foreground=INK,
                     padding=(0, 4, 8, 4))
     style.map("OnCard.TCheckbutton", background=[("active", PANEL)])
+
+    style.configure("OnCard.TRadiobutton", background=PANEL, foreground=INK,
+                    indicatorbackground=PANEL, indicatorforeground=ACCENT,
+                    upperbordercolor=LINE, lowerbordercolor=LINE,
+                    indicatormargin=(0, 0, 6, 0), padding=(0, 4, 8, 4))
+    style.map("OnCard.TRadiobutton", background=[("active", PANEL)],
+              indicatorbackground=[("selected", PANEL), ("active", PANEL)])

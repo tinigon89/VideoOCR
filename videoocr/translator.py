@@ -393,6 +393,9 @@ class GeminiClient:
 
         raise TranslationError(f"Thử nhiều lần vẫn hỏng. Lỗi cuối: {last_error}")
 
+    def describe(self) -> str:
+        return f"{self.model}, {len(self.pool)} API key"
+
     def key_report(self) -> str:
         """Tóm tắt tình trạng từng key để ghi vào nhật ký."""
         parts = []
@@ -406,16 +409,18 @@ class GeminiClient:
         return " | ".join(parts)
 
 
-class GeminiTranslator(GeminiClient):
-    def __init__(
-        self,
-        keys: list[str],
-        model: str = DEFAULT_MODEL,
-        batch_size: int = DEFAULT_BATCH,
-        target_language: str = "tiếng Việt",
-        instructions: str = "",
-    ) -> None:
-        super().__init__(keys, model)
+class SubtitleTranslation:
+    """Phần dịch phụ đề, không phụ thuộc AI nào: chỉ cần ``self._call``.
+
+    Ghép với ``GeminiClient`` thành ``GeminiTranslator``, với
+    ``localllm.LocalClient`` thành ``LocalTranslator``.
+    """
+
+    # Lớp ghép cùng phải có: stats và _call(prompt, log, schema, temperature).
+    stats: TranslationStats
+
+    def _setup_translation(self, batch_size: int, target_language: str,
+                           instructions: str) -> None:
         self.batch_size = max(1, batch_size)
         self.target_language = target_language
         self.instructions = (instructions or "").strip()
@@ -440,13 +445,13 @@ class GeminiTranslator(GeminiClient):
     def _translate_batch(self, batch: list[tuple[int, str]],
                          context: list[tuple[str, str]],
                          log: Callable[[str, str], None]) -> dict[int, str]:
-        raw = self._call(self._prompt(batch, context), log)
+        raw = self._call(self._prompt(batch, context), log, schema=RESPONSE_SCHEMA)
 
         try:
             data = json.loads(raw)
         except ValueError as exc:
             # JSON hỏng gần như luôn là do bị cắt ngang giữa chừng.
-            raise ResponseTruncated("Gemini trả về JSON hỏng.") from exc
+            raise ResponseTruncated("AI trả về JSON hỏng.") from exc
 
         result: dict[int, str] = {}
         for item in data.get("lines", []):
@@ -469,7 +474,7 @@ class GeminiTranslator(GeminiClient):
         except ResponseTruncated:
             if len(batch) <= MIN_SPLIT:
                 raise TranslationError(
-                    f"Gemini vẫn trả lời cụt dù lô chỉ còn {len(batch)} dòng.")
+                    f"AI vẫn trả lời cụt dù lô chỉ còn {len(batch)} dòng.")
 
         self.stats.splits += 1
         middle = len(batch) // 2
@@ -497,7 +502,7 @@ class GeminiTranslator(GeminiClient):
     ) -> list[str]:
         """Dịch danh sách câu, trả về danh sách cùng độ dài và cùng thứ tự.
 
-        Câu nào Gemini bỏ sót thì giữ nguyên bản gốc thay vì làm hỏng cả file.
+        Câu nào AI bỏ sót thì giữ nguyên bản gốc thay vì làm hỏng cả file.
         """
         log = log or (lambda message, level: None)
         # Phụ đề đã bẻ hai dòng; nối lại thành một câu cho model dễ hiểu.
@@ -530,10 +535,23 @@ class GeminiTranslator(GeminiClient):
                     missing += 1
             if missing:
                 self.stats.missing += missing
-                log(f"Gemini bỏ sót {missing} dòng, giữ nguyên bản gốc cho phần đó.", "warn")
+                log(f"AI bỏ sót {missing} dòng, giữ nguyên bản gốc cho phần đó.", "warn")
 
             done = min(start + self.batch_size, total)
             if on_progress is not None:
                 on_progress(done, total)
 
         return output
+
+
+class GeminiTranslator(SubtitleTranslation, GeminiClient):
+    def __init__(
+        self,
+        keys: list[str],
+        model: str = DEFAULT_MODEL,
+        batch_size: int = DEFAULT_BATCH,
+        target_language: str = "tiếng Việt",
+        instructions: str = "",
+    ) -> None:
+        GeminiClient.__init__(self, keys, model)
+        self._setup_translation(batch_size, target_language, instructions)

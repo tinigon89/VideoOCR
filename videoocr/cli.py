@@ -46,9 +46,17 @@ def build_parser() -> argparse.ArgumentParser:
     group.add_argument("--translate-batch", type=int, metavar="N",
                        help="Số dòng gửi mỗi lượt gọi API (mặc định 200)")
 
+    group = parser.add_argument_group("LLM chạy trên máy (LM Studio, Ollama) thay cho Gemini")
+    group.add_argument("--ai", choices=("gemini", "local"),
+                       help="AI dùng để dịch và biên tập (mặc định theo cài đặt đã lưu)")
+    group.add_argument("--local-url", metavar="URL",
+                       help="Địa chỉ máy chủ kiểu OpenAI (mặc định http://localhost:1234/v1)")
+    group.add_argument("--local-model", metavar="TÊN",
+                       help="Tên model trên máy; bỏ trống thì dùng model đang nạp")
+
     group = parser.add_argument_group("Văn bản: chép lời, AI biên tập, xuất .docx")
     group.add_argument("--docx", action="store_true",
-                       help="Chép lời ra phim.txt, nhờ Gemini sửa chính tả và chia đoạn, "
+                       help="Chép lời ra phim.txt, nhờ AI sửa chính tả và chia đoạn, "
                             "xuất phim.docx có trang tóm tắt")
     group.add_argument("--docx-from-txt", action="store_true",
                        help="Không nhận dạng lại, chỉ biên tập lại từ các file .txt đã có")
@@ -89,6 +97,14 @@ def settings_from_args(args: argparse.Namespace) -> Settings:
         settings.gemini_keys = list(args.gemini_key)
     if args.gemini_model:
         settings.gemini_model = args.gemini_model
+    if args.ai:
+        settings.ai_provider = args.ai
+    if args.local_url:
+        settings.local_url = args.local_url
+    if args.local_model:
+        settings.local_model = args.local_model
+    if args.local_url or args.local_model:
+        settings.ai_provider = args.ai or "local"
     if args.translate_batch:
         settings.translate_batch_size = args.translate_batch
     if args.translate or args.translate_only:
