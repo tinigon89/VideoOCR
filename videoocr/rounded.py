@@ -395,3 +395,59 @@ def dot_image(diameter: int, colour: str, background: str = "#FFFFFF",
 
     _KEEP.append(image)
     return image
+
+
+def _check_pixels(image: tk.PhotoImage, left: int, top: int, size: int, checked: bool,
+                  on_fill: str, off_fill: str, off_line: str) -> None:
+    """Vẽ ô tích bo góc lên ảnh nền trong suốt, góc ``(left, top)``."""
+    radius = max(size // 3, 3)
+    outer = corner_mask(radius)
+    inner = corner_mask(max(radius - 1, 1))
+
+    def coverage(mask, r, x, y, n):
+        # Chỉ bốn góc là cong; còn lại phủ kín.
+        cx = x if x < r else (n - 1 - x if x >= n - r else None)
+        cy = y if y < r else (n - 1 - y if y >= n - r else None)
+        if cx is None or cy is None:
+            return 1.0
+        return mask[cy][cx]
+
+    for y in range(size):
+        for x in range(size):
+            if coverage(outer, radius, x, y, size) < 0.4:
+                continue
+            if checked:
+                colour = on_fill
+            else:
+                ix, iy = x - 1, y - 1
+                edge = not (0 <= ix < size - 2 and 0 <= iy < size - 2) or \
+                    coverage(inner, max(radius - 1, 1), ix, iy, size - 2) < 0.5
+                colour = off_line if edge else off_fill
+            image.put(colour, to=(left + x, top + y))
+
+
+def pick_image(checked: bool, dot_colour: str, size: int = 14, dot: int = 9,
+               gap: int = 8, on_fill: str = "#0E6A5F", off_fill: str = "#FFFFFF",
+               off_line: str = "#9AA9A6") -> tk.PhotoImage:
+    """Ô tích kèm chấm trạng thái, cho cột đầu của bảng danh sách video.
+
+    Treeview chỉ cho ảnh ở cột đầu, nên ghép cả hai vào một ảnh nền trong suốt.
+    """
+    box = size + 2
+    width = box + gap + box
+    image = tk.PhotoImage(width=width, height=box)
+    for y in range(box):
+        for x in range(width):
+            image.transparency_set(x, y, True)
+    _check_pixels(image, 1, 1, size, checked, on_fill, off_fill, off_line)
+    if checked:
+        tick = tk.PhotoImage(width=size, height=size)
+        for y in range(size):
+            for x in range(size):
+                tick.transparency_set(x, y, True)
+        _draw_tick(tick, size)
+        image.tk.call(str(image), "copy", str(tick), "-to", 1, 1)
+    dot_img = dot_image(dot, dot_colour, box=box)
+    image.tk.call(str(image), "copy", str(dot_img), "-to", box + gap, 0)
+    _KEEP.append(image)
+    return image

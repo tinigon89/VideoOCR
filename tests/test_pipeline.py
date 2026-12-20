@@ -666,3 +666,32 @@ class TestMagazineOption:
         summary = pipeline.run_documents(doc_settings(folder))
         assert len(summary.done) == 2
         assert (folder / "phim1.docx").exists()
+
+
+class TestChosenVideos:
+    """Giao diện gửi đúng các video đã tích, theo thứ tự đang hiện trên bảng."""
+
+    def test_documents_follow_given_order_and_selection(self, stub_environment, stub_editor,
+                                                        folder):
+        events = []
+        chosen = [folder / "phim2.mp4", folder / "phim1.mp4"]
+        pipeline.run_documents(doc_settings(folder), emit=events.append, videos=chosen)
+        started = [e.path.name for e in events if e.kind == "file_start"]
+        assert started == ["phim2.mp4", "phim1.mp4"]
+
+    def test_unchosen_videos_are_left_alone(self, stub_environment, stub_editor, folder):
+        summary = pipeline.run_documents(doc_settings(folder), videos=[folder / "phim2.mp4"])
+        assert [p.name for p in summary.done] == ["phim2.mp4"]
+        assert not (folder / "phim1.docx").exists()
+
+    def test_subtitles_follow_given_order(self, stub_environment, folder):
+        events = []
+        pipeline.run(make_settings(folder), emit=events.append,
+                     videos=[folder / "phim2.mp4", folder / "phim1.mp4"])
+        started = [e.path.name for e in events if e.kind == "file_start"]
+        assert started == ["phim2.mp4", "phim1.mp4"]
+
+    def test_missing_files_are_dropped(self, stub_environment, stub_editor, folder):
+        summary = pipeline.run_documents(doc_settings(folder),
+                                         videos=[folder / "mat.mp4", folder / "phim1.mp4"])
+        assert [p.name for p in summary.done] == ["phim1.mp4"]

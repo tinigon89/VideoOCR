@@ -89,6 +89,16 @@ thực trong lúc chạy:
 
 Nút **Quét lại** làm mới danh sách nếu bạn vừa thêm hay xoá file bên ngoài.
 
+### Chọn video cần làm, và thứ tự làm
+
+Mỗi dòng có **ô tích ở đầu**: bỏ tích video nào thì lần chạy này bỏ qua video đó.
+Ô tích trên tiêu đề cột chọn hết hoặc bỏ hết. Dòng tóm tắt phía trên bảng ghi
+"chọn N" khi bạn không chọn đủ cả danh sách.
+
+App làm **đúng thứ tự đang hiện trong bảng**, từ trên xuống. Kéo dòng, hoặc dùng
+nút **↑ Lên / ↓ Xuống**, để đưa video cần gấp lên đầu. Nút **Sắp lại theo tên**
+trả về thứ tự mặc định. Gộp video cũng chỉ nối những video đang được tích.
+
 ### Bố cục
 
 Mỗi chế độ chỉ có một thẻ tuỳ chọn ngắn phía trên bảng: ngôn ngữ nói và vài ô

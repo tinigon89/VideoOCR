@@ -47,6 +47,8 @@ from .localllm import check_server, list_local_models
 from .translator import SUGGESTED_MODELS, check_key, fetch_models
 
 POLL_INTERVAL_MS = 100
+PICKED, UNPICKED = "☑", "☐"      # chỉ dùng trong lời nhắn
+PICK_WIDTH = 50                  # cột đầu: ô tích + chấm trạng thái
 SIDEBAR_WIDTH = 232
 PROGRESS_WIDTH = 296
 
@@ -314,7 +316,8 @@ class App(ttk.Frame):
         # Trạng thái bảng. Khoá là đường dẫn tuyệt đối dạng chuỗi.
         self.entries: list[Entry] = []
         self.by_path: dict[str, Entry] = {}
-        self.order: list[str] = []      # thứ tự hiển thị, cũng là thứ tự nối video
+        self.order: list[str] = []      # thứ tự hiển thị, cũng là thứ tự làm và nối video
+        self.unpicked: set[str] = set()  # video bị bỏ tích: không làm, không gộp
         self.cells: dict[str, dict[str, tuple[str, str]]] = {}
         self.finished: dict[str, dict[str, bool]] = {"srt": {}, "docx": {}}
         self._dragging: str | None = None
@@ -512,11 +515,19 @@ class App(ttk.Frame):
         self.tree = ttk.Treeview(box, columns=("no", "name", "size", "a", "b"),
                                  show="tree headings", height=6, style="Cue.Treeview",
                                  selectmode="browse")
-        # Cột đầu chỉ chứa chấm trạng thái. Màu nằm ở chấm, chữ luôn giữ màu mực.
-        self.tree.column("#0", width=30, minwidth=30, stretch=False, anchor="center")
-        self.tree.heading("#0", text="")
-        self.dots = {name: rounded.dot_image(9, colour, box=14)
-                     for name, colour in theme.STATUS_DOTS.items()}
+        # Cột đầu: ô tích chọn video cần làm, cạnh đó là chấm trạng thái. Màu nằm
+        # ở chấm, chữ luôn giữ màu mực. Treeview chỉ cho ảnh ở cột đầu nên ghép một.
+        self.tree.column("#0", width=PICK_WIDTH, minwidth=PICK_WIDTH, stretch=False,
+                         anchor="w")
+        self.dots = {(picked, name): rounded.pick_image(picked, colour, on_fill=theme.ACCENT)
+                     for name, colour in theme.STATUS_DOTS.items()
+                     for picked in (True, False)}
+        self.heading_marks = {picked: rounded.pick_image(picked, theme.PANEL,
+                                                         on_fill=theme.ACCENT)
+                              for picked in (True, False)}
+        # Bấm tiêu đề cột đầu: chọn hết, hoặc bỏ hết nếu đang chọn hết.
+        self.tree.heading("#0", text="", image=self.heading_marks[True], anchor="w",
+                          command=self._toggle_all)
         for key, title, width, anchor, stretch in (
             ("no", "#", 34, "e", False),
             ("name", "Tên file", 200, "w", True),
@@ -531,7 +542,7 @@ class App(ttk.Frame):
         self._scrollbar(box, self.tree).grid(row=0, column=1, sticky="ns")
         # Treeview không tự co cột giãn được khi cửa sổ hẹp lại, nên tự tính:
         # cột tên file nhận phần còn lại sau các cột cố định.
-        fixed = 30 + 34 + 88 + 118 + 118
+        fixed = PICK_WIDTH + 34 + 88 + 118 + 118
         self.tree.bind("<Configure>", lambda e: self.tree.column(
             "name", width=max(e.width - fixed - 4, 110)))
 
@@ -557,7 +568,7 @@ class App(ttk.Frame):
         tools.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(8, 0))
         tools.columnconfigure(0, weight=1)
         ttk.Label(tools, style="CardHint.TLabel", text=(
-            "Kéo dòng để đổi thứ tự."
+            "Tích ô đầu dòng để chọn video cần làm. Kéo dòng để đổi thứ tự làm."
         )).grid(row=0, column=0, sticky="w")
         for column, (text, command) in enumerate((
             ("↑ Lên", lambda: self._nudge(-1)),
@@ -976,6 +987,7 @@ class App(ttk.Frame):
         self.by_path = {str(e.video): e for e in result}
         self.meter_mode = "folder"
         self.order = [str(e.video) for e in result]
+        self.unpicked &= set(self.order)
         for entry in result:
             self._state_from_disk(entry)
         self._render_tree()
@@ -1022,7 +1034,7 @@ class App(ttk.Frame):
     def _row_look(self, key: str, position: int) -> tuple[tk.PhotoImage, tuple]:
         status = self._row_status(key)
         zebra = "odd" if position % 2 else "even"
-        return self.dots[status], (zebra, status)
+        return self.dots[(key not in self.unpicked, status)], (zebra, status)
 
     def _is_done(self, key: str, mode: str | None = None) -> bool:
         return self.finished[mode or self.mode].get(key, False)
@@ -1050,6 +1062,7 @@ class App(ttk.Frame):
         for key in selected:
             if self.tree.exists(key):
                 self.tree.selection_set(key)
+        self._update_heading_mark()
         self._show_empty_state()
         self._update_summary()
 
@@ -1087,6 +1100,9 @@ class App(ttk.Frame):
         if waiting:
             text += (f", {waiting} chờ dịch" if self.mode == "srt"
                      else f", {waiting} đã có .txt")
+        picked = sum(1 for key in keys if key not in self.unpicked)
+        if picked < total:
+            text += f" · chọn {picked}"
         self.var_summary.set(text)
         self._update_meter()
 
@@ -1139,7 +1155,12 @@ class App(ttk.Frame):
     def _drag_start(self, event) -> None:
         if self.tree.identify_region(event.x, event.y) == "heading":
             return
-        self._dragging = self.tree.identify_row(event.y) or None
+        row = self.tree.identify_row(event.y)
+        if row and self.tree.identify_column(event.x) == "#0":     # cột ô tích
+            self._toggle_pick(row)
+            self._dragging = None
+            return
+        self._dragging = row or None
 
     def _drag_move(self, event) -> None:
         if self._dragging is None:
@@ -1170,7 +1191,37 @@ class App(ttk.Frame):
         self._render_tree()
 
     def merge_order(self) -> list[Path]:
-        return [self.by_path[key].video for key in self.order if key in self.by_path]
+        """Video đã tích, theo thứ tự đang hiện trên bảng: thứ tự làm và nối."""
+        return [self.by_path[key].video for key in self.order
+                if key in self.by_path and key not in self.unpicked]
+
+    # ----- chọn video cần làm ---------------------------------------------
+
+    def _toggle_pick(self, key: str) -> None:
+        if self._running():
+            return
+        self.unpicked.symmetric_difference_update({key})
+        if self.tree.exists(key):
+            image, _ = self._row_look(key, self.tree.index(key))
+            self.tree.item(key, image=image)
+        self._update_heading_mark()
+        self._update_summary()
+
+    def _toggle_all(self) -> None:
+        if self._running() or not self.order:
+            return
+        if self.unpicked:
+            self.unpicked.clear()
+        else:
+            self.unpicked = set(self.order)
+        for position, key in enumerate(self.tree.get_children()):
+            image, _ = self._row_look(key, position)
+            self.tree.item(key, image=image)
+        self._update_heading_mark()
+        self._update_summary()
+
+    def _update_heading_mark(self) -> None:
+        self.tree.heading("#0", image=self.heading_marks[not self.unpicked])
 
     # ----- API key --------------------------------------------------------
 
@@ -1466,7 +1517,14 @@ class App(ttk.Frame):
         return False
 
     def _launch(self, action, status: str, mode: str) -> None:
-        """Chuẩn bị rồi chạy một công việc dài ở thread riêng."""
+        """Chuẩn bị rồi chạy một công việc dài ở thread riêng.
+
+        Chỉ làm những video đang tích, theo đúng thứ tự trên bảng.
+        """
+        videos = self.merge_order()
+        if not videos:
+            messagebox.showinfo("Chưa chọn video", "Tích ít nhất một video trong danh sách.")
+            return
         settings = self._collect_settings()
         settings.save()
         self.cancel.clear()
@@ -1481,7 +1539,7 @@ class App(ttk.Frame):
 
         def work() -> None:
             try:
-                action(settings, emit=self.events.put, cancel=self.cancel)
+                action(settings, emit=self.events.put, cancel=self.cancel, videos=videos)
             except Exception as exc:
                 self.events.put(pipeline.Event(kind="finished", level="error",
                                                message=f"Dừng vì lỗi: {exc}"))
@@ -1511,8 +1569,9 @@ class App(ttk.Frame):
                 or not self._keys_ready("Biên tập văn bản"):
             return
 
-        def action(settings, emit, cancel):
-            return pipeline.run_documents(settings, emit=emit, cancel=cancel, from_text=True)
+        def action(settings, emit, cancel, videos=None):
+            return pipeline.run_documents(settings, emit=emit, cancel=cancel, from_text=True,
+                                          videos=videos)
 
         self._launch(action, "Đang biên tập lại…", "docx")
 
@@ -1524,7 +1583,7 @@ class App(ttk.Frame):
         videos = self.merge_order()
         if len(videos) < 2:
             messagebox.showinfo("Chưa đủ video",
-                                "Cần ít nhất hai video trong danh sách mới gộp được.")
+                                "Cần tích ít nhất hai video trong danh sách mới gộp được.")
             return
 
         try:

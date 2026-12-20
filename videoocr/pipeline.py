@@ -304,10 +304,22 @@ def _translate_srt(
     return len(cues)
 
 
+def _videos(root: Path, settings: Settings, chosen: list[Path] | None) -> list[Path]:
+    """Video cần xét, theo đúng thứ tự sẽ làm.
+
+    ``chosen``: danh sách người dùng tích trên bảng, theo thứ tự đang hiện ở đó.
+    Không truyền thì quét cả thư mục, xếp theo tên.
+    """
+    if chosen is None:
+        return find_videos(root, recursive=settings.recursive)
+    return [Path(v) for v in chosen if Path(v).is_file()]
+
+
 def run(
     settings: Settings,
     emit: Emit = _noop,
     cancel: threading.Event | None = None,
+    videos: list[Path] | None = None,
 ) -> Summary:
     """Chạy cả loạt. Hàm này chặn luồng gọi nó, nên GUI phải gọi trong thread riêng."""
     cancel = cancel or threading.Event()
@@ -326,7 +338,7 @@ def run(
             + (" ..." if len(rescued) > 5 else "")
         )))
 
-    videos = find_videos(root, recursive=settings.recursive)
+    videos = _videos(root, settings, videos)
     todo, skipped = plan_jobs(videos, overwrite=settings.overwrite)
     summary.skipped.extend(skipped)
 
@@ -458,6 +470,7 @@ def translate_existing(
     settings: Settings,
     emit: Emit = _noop,
     cancel: threading.Event | None = None,
+    videos: list[Path] | None = None,
 ) -> Summary:
     """Dịch các bản nguyên ngữ .stt đã có mà không nhận dạng lại.
 
@@ -472,7 +485,7 @@ def translate_existing(
     if not root.is_dir():
         raise NotADirectoryError(f"Không tìm thấy thư mục: {root}")
 
-    videos = find_videos(root, recursive=settings.recursive)
+    videos = _videos(root, settings, videos)
     todo: list[tuple[Path, Path, Path]] = []
     for video in videos:
         source = stt_path_for(video)
@@ -748,6 +761,7 @@ def run_documents(
     emit: Emit = _noop,
     cancel: threading.Event | None = None,
     from_text: bool = False,
+    videos: list[Path] | None = None,
 ) -> Summary:
     """Chép lời cả thư mục ra .txt, nhờ AI biên tập rồi xuất .docx.
 
@@ -765,7 +779,7 @@ def run_documents(
     if not root.is_dir():
         raise NotADirectoryError(f"Không tìm thấy thư mục: {root}")
 
-    videos = find_videos(root, recursive=settings.recursive)
+    videos = _videos(root, settings, videos)
     if from_text:
         todo = [DocJob(video=v, txt=txt_path_for(v), docx=docx_path_for(v),
                        needs_transcribe=False)
