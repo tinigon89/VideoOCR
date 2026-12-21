@@ -1,0 +1,170 @@
+"""Nhận người nói và giọng nam/nữ cho từng câu phụ đề.
+
+pyannote tách âm thanh thành các lượt nói (ai nói từ giây nào tới giây nào).
+Module này đo cao độ giọng của mỗi người trên mọi lượt nói của họ để đoán nam
+hay nữ, rồi gán mỗi câu phụ đề cho người nói chồng lên câu đó nhiều nhất.
+Kết quả được gửi cho AI dịch để chọn xưng hô, và được ghi ra file
+<video>.speakers.json để trình phát (MC3D Player) chọn giọng đọc.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Sequence
+
+import numpy as np
+
+from .subtitle import Cue
+
+MALE = "male"
+FEMALE = "female"
+UNKNOWN = "unknown"
+GENDER_VI = {MALE: "nam", FEMALE: "nữ", UNKNOWN: "chưa rõ"}
+
+# (giây bắt đầu, giây kết thúc, nhãn thô của pyannote)
+Turn = tuple[float, float, str]
+
+# Dưới ngưỡng nam là nam, trên ngưỡng nữ là nữ, ở giữa thì chưa rõ.
+MALE_BELOW_HZ = 160
+FEMALE_ABOVE_HZ = 170
+MIN_VOICED_FRAMES = 50
+
+# Câu không chồng lên lượt nói nào thì lấy lượt gần nhất trong khoảng này.
+NEAREST_SECONDS = 1.0
+
+
+def pitch_values(samples: np.ndarray, rate: int) -> list[float]:
+    """Cao độ (Hz) của các khung có giọng, đo bằng tự tương quan.
+
+    Khung 40 ms, bước 10 ms, dải 70–400 Hz. Ngưỡng độ to tính theo chính đoạn
+    đang đo, vì lời thoại trong phim thường nhỏ hơn nhiều so với nhạc nền.
+    """
+    seg = np.asarray(samples, dtype=np.float32)
+    frame, hop = int(0.04 * rate), int(0.01 * rate)
+    starts = range(0, len(seg) - frame, hop)
+    if len(starts) == 0:
+        return []
+    rms = np.array([np.sqrt((seg[i:i + frame] ** 2).mean()) for i in starts])
+    floor = max(0.003, 0.3 * float(np.percentile(rms, 90)))
+    lo, hi = rate // 400, rate // 70
+    vals: list[float] = []
+    for i, r in zip(starts, rms):
+        if r < floor:
+            continue
+        x = seg[i:i + frame]
+        x = x - x.mean()
+        ac = np.correlate(x, x, "full")[frame - 1:]
+        lag = lo + int(np.argmax(ac[lo:hi]))
+        if ac[lag] / (ac[0] + 1e-9) > 0.45:
+            vals.append(rate / lag)
+    return vals
+
+
+def gender_of(values: Sequence[float]) -> str:
+    if len(values) < MIN_VOICED_FRAMES:
+        return UNKNOWN
+    hz = float(np.median(values))
+    if hz < MALE_BELOW_HZ:
+        return MALE
+    if hz > FEMALE_ABOVE_HZ:
+        return FEMALE
+    return UNKNOWN
+
+
+def _overlap(a0: float, a1: float, b0: float, b1: float) -> float:
+    return max(0.0, min(a1, b1) - max(a0, b0))
+
+
+def assign(cues: Sequence[Cue], turns: Sequence[Turn]) -> list[str | None]:
+    """Nhãn thô của người nói cho từng câu, None khi không gán được."""
+    result: list[str | None] = []
+    for cue in cues:
+        totals: dict[str, float] = {}
+        for start, end, label in turns:
+            shared = _overlap(cue.start, cue.end, start, end)
+            if shared > 0:
+                totals[label] = totals.get(label, 0.0) + shared
+        if totals:
+            result.append(max(totals, key=totals.get))
+            continue
+        best, best_gap = None, NEAREST_SECONDS
+        for start, end, label in turns:
+            gap = max(start - cue.end, cue.start - end, 0.0)
+            if gap <= best_gap:
+                best, best_gap = label, gap
+        result.append(best)
+    return result
+
+
+@dataclass
+class Speaker:
+    gender: str
+    hz: int | None
+    seconds: float
+
+
+@dataclass
+class SpeakerMap:
+    """Người nói trong một video và nhãn của từng câu (song song với các câu)."""
+
+    speakers: dict[str, Speaker]
+    cues: list[str | None]
+
+    def _gender_vi(self, name: str) -> str:
+        return GENDER_VI.get(self.speakers[name].gender, GENDER_VI[UNKNOWN])
+
+    def _name(self, i: int) -> str | None:
+        if not 0 <= i < len(self.cues):
+            return None
+        name = self.cues[i]
+        return name if name in self.speakers else None
+
+    def label_for(self, i: int) -> str | None:
+        name = self._name(i)
+        return f"{name} ({self._gender_vi(name)})" if name else None
+
+    def short_for(self, i: int) -> str | None:
+        name = self._name(i)
+        return f"{name} {self._gender_vi(name)}" if name else None
+
+    def _ordered(self) -> list[str]:
+        def key(name: str):
+            digits = name[1:]
+            return (0, int(digits)) if digits.isdigit() else (1, name)
+        return sorted(self.speakers, key=key)
+
+    def roster(self) -> list[str]:
+        return [f"{name}: {self._gender_vi(name)}, {round(self.speakers[name].seconds)} giây lời thoại"
+                for name in self._ordered()]
+
+    def describe(self) -> str:
+        names = self._ordered()
+        if not names:
+            return "0 người"
+        inner = ", ".join(f"{name} {self._gender_vi(name)}" for name in names)
+        return f"{len(names)} người ({inner})"
+
+
+def build_map(cues: Sequence[Cue], turns: Sequence[Turn],
+              samples: np.ndarray, rate: int) -> SpeakerMap:
+    """Đổi lượt nói của pyannote thành N1, N2… kèm giới tính, và gán cho từng câu."""
+    ordered = sorted(turns, key=lambda t: (t[0], t[1]))
+    names: dict[str, str] = {}
+    for _, _, label in ordered:
+        if label not in names:
+            names[label] = f"N{len(names) + 1}"
+
+    found: dict[str, Speaker] = {}
+    for label, name in names.items():
+        mine = [(s, e) for s, e, lab in ordered if lab == label]
+        values: list[float] = []
+        for start, end in mine:
+            a, b = max(0, int(start * rate)), min(len(samples), int(end * rate))
+            if b > a:
+                values.extend(pitch_values(samples[a:b], rate))
+        hz = int(round(float(np.median(values)))) if values else None
+        seconds = round(sum(e - s for s, e in mine), 1)
+        found[name] = Speaker(gender_of(values), hz, seconds)
+
+    raw = assign(cues, ordered)
+    return SpeakerMap(found, [names[label] if label is not None else None for label in raw])
