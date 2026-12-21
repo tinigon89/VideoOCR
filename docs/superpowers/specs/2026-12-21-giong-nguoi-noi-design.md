@@ -1,0 +1,221 @@
+# Nhận người nói và giọng nam/nữ để AI dịch xưng hô đúng
+
+Ngày: 2026-12-21. Trạng thái: chờ duyệt.
+
+## Vì sao làm
+
+AI dịch hiện chỉ thấy chữ, không biết ai đang nói, nên thường mặc định người nói là nam.
+
+Video thử là "Wuthering Waves Cinematic Short _ Hsin's Trail". Mọi giọng trong video đều là nữ, nhưng bản dịch vẫn ra:
+
+- "I was struck… / I vowed…" thành "anh đã bị ấn tượng / anh thề" (người nói xưng sai);
+- "Thank you." thành "Cảm ơn anh." (gọi người nghe sai, hai lần);
+- "Let me hold them… for me too" thành "Hãy để anh giữ lấy… cả em nữa".
+
+Người dùng muốn app biết cả giọng nam hay nữ lẫn từng người nói. Hai lỗi trên khác nhau:
+
+- Lỗi xưng của người nói: sửa được chỉ với thông tin nam/nữ.
+- Lỗi gọi người nghe: AI cần biết câu trước và câu sau do ai nói.
+
+Vì vậy nhãn phải phân biệt từng người, không chỉ ghi nam hay nữ.
+
+## Mục tiêu
+
+- Mỗi câu phụ đề có nhãn người nói ổn định trong cả video, kèm giới tính của người đó, ví dụ `N1 · nữ`.
+- Nhãn được gửi kèm từng câu cho AI dịch (Gemini và LLM trên máy), cùng quy tắc xưng hô theo người nói và người nghe.
+- Áp dụng cho cả lúc vừa nhận dạng xong và lúc bấm dịch lại bản `.stt` có sẵn.
+- Máy tester tải model không cần token Hugging Face.
+- Chạy nhanh: khoảng 1–2 phút cho 1 giờ video trên card 12 GB.
+
+## Không làm (lần này)
+
+- Không gắn nhãn người nói vào file `.srt` cuối cùng. Người xem không thấy `N1:` trên phụ đề.
+- Không gắn nhãn cho chế độ văn bản (.txt/.docx). Có thể làm sau, chẳng hạn chép lời kiểu "Người 1: …".
+- Không cho người dùng đặt tên hay sửa giới tính từng người trong app. Muốn ép thì vẫn ghi vào ô "Hướng dẫn dịch".
+- Không nhận độ tuổi hay giọng trẻ con.
+
+## Điều không được để xảy ra
+
+- **Không làm hỏng việc dịch.** Nhận người nói lỗi, thiếu thư viện hay hết VRAM thì video vẫn dịch như hôm nay, không nhãn, chỉ ghi một dòng cảnh báo vào nhật ký.
+- **Không ghi gì lạ cạnh video ngoài file trung gian đã nêu** (xem phần File kèm theo).
+- **Không bắt máy tester đăng nhập Hugging Face.**
+- **"Hướng dẫn dịch" luôn được ưu tiên hơn nhãn tự nhận.**
+
+## Các hướng đã cân nhắc
+
+Cả ba hướng đã chạy thử trên hai đoạn:
+
+- **Video Hsin:** 6 phút, toàn giọng nữ, 45 câu.
+- **Phim Gemini Man:** 15 phút, cả nam lẫn nữ, 215 câu. Có 13 câu được chấm tay. Chấm bằng cách đọc lời thoại tiếng Việt để đoán người nói, chưa nghe lại.
+
+| Hướng | Hsin | Gemini Man (13 câu chấm tay) | Chi phí |
+|---|---|---|---|
+| A. Cao độ giọng từng câu | 3 câu nhầm thành nam (câu ngắn, có nhạc) | 10/13 | Gần như 0 giây, không cần model |
+| A+B. Dấu vân tay giọng ECAPA (speechbrain), gom cụm, rồi bỏ phiếu cao độ | 45/45 | 11/13; tách thành 27–31 cụm cho vài nhân vật | 1–3 giây, 170 MB VRAM |
+| **A+C. pyannote community-1 tách người nói, rồi bỏ phiếu cao độ cho từng người** | **0 câu nhầm** | **13/13**; 10–11 người, nhãn ổn định (Henry luôn P09, khoảng 100 Hz; Danny luôn P10, khoảng 186 Hz) | 8 giây cho 6 phút, 18 giây cho 15 phút, 1,6 GB VRAM, model 32 MB |
+
+Chạy trên bản đã tách nền (BS-RoFormer) không giúp gì rõ, mà tốn thêm vài phút.
+
+**Người dùng chọn A+C.** B bị loại vì tách vụn trên phim. A đứng riêng thì nhầm ở câu ngắn và câu có nhạc. A chỉ dùng để quyết định nam/nữ cho cả một người, không dùng cho từng câu.
+
+## Thiết kế
+
+### Thư viện và model
+
+- Thêm `pyannote.audio>=4.2` vào `requirements-gpu.txt`, cài bằng `setup_gpu.bat` như tách nền.
+  - Lý do: cần torch, mà torch chỉ có sau `setup_gpu.bat`.
+  - Đã thử: pyannote.audio 4.2.0 chạy với torch 2.11.0+cu128 hiện có, pip không đổi bản torch.
+  - pip tự kéo theo `torchaudio` bản CPU. Builder kiểm tra xem bước 1 của `setup_gpu.bat` có nên cài `torchaudio` từ kho cu128 cho khớp không. Bản chạy thử dùng torchaudio CPU vẫn chạy.
+- Model lấy từ bản sao công khai `Tinigon/pyannote-diarization-community-1`.
+  - Đây là bản chép nguyên `pyannote/speaker-diarization-community-1`, giấy phép CC-BY-4.0, không khoá cổng.
+  - Tải bằng `huggingface_hub.snapshot_download(..., token=False)` về `<thư mục model>\nguoi-noi\`, cạnh `tach-nen\` hiện có.
+  - Sau khi tải, nạp bằng `Pipeline.from_pretrained(<thư mục cục bộ>)`, không cần mạng.
+  - Lần đầu ghi nhật ký: "tải khoảng 32 MB".
+- Luôn đưa âm thanh vào pyannote dưới dạng sóng trong bộ nhớ: `{"waveform": tensor (1, n), "sample_rate": 16000}`. Không đưa đường dẫn file, để tránh `torchcodec` đòi DLL của ffmpeg.
+- Tắt thu thập số liệu của pyannote (README có nhắc `PYANNOTE_METRICS_ENABLED`). Builder xác minh tên biến và giá trị đúng.
+- Import pyannote chậm, nên chỉ import khi thật sự chạy (giống `separator.py`).
+- Có hàm `available()` dạng `find_spec("pyannote.audio")`, chưa cài thì báo bằng một câu gợi ý.
+
+### Module mới `videoocr/speakers.py`
+
+Phần tính toán không dính GUI, test được riêng:
+
+- **Tách người nói:** nạp pipeline và chạy trên WAV 16 kHz mono, trả về danh sách lượt nói `(start, end, nhãn pyannote)`.
+- **Cao độ:**
+  - Tự cài bằng numpy, tự tương quan (autocorrelation) như bản chạy thử: khung 40 ms, bước 10 ms, dải 70–400 Hz, độ tương quan trên 0,45.
+  - Bỏ các khung nhỏ hơn `max(0,003; 0,3 × phân vị 90 độ to của đoạn)`. Ngưỡng cố định 0,02 bỏ trống gần hết câu thoại trong phim.
+- **Giới tính của một người:**
+  - Lấy trung vị cao độ trên **mọi lượt nói** của người đó, không chỉ trong khung câu phụ đề.
+  - Dưới 160 Hz là `nam`, trên 170 Hz là `nữ`, ở giữa hoặc ít hơn 50 khung có giọng là `chưa rõ`.
+  - Đã chạy lại bản thử với đúng ngưỡng này: Hsin vẫn 0 câu nhầm (5 câu hát không gán được người), Gemini Man vẫn 13/13. Bảng phía trên được làm với ngưỡng cũ (165 Hz, 8 khung).
+  - Builder được chỉnh hai ngưỡng này, miễn hai đoạn thử vẫn ra kết quả như bảng trên.
+- **Gán người cho câu:**
+  - Mỗi câu `.stt` lấy người có tổng thời gian chồng lên câu dài nhất.
+  - Không chồng lên ai thì lấy lượt nói gần nhất trong vòng 1 giây.
+  - Vẫn không có thì để trống, ví dụ câu hát mà pyannote không coi là lời nói.
+- **Đặt tên nhãn:** `N1`, `N2`… theo thứ tự xuất hiện đầu tiên trong video, không giữ tên `SPEAKER_07` của pyannote.
+- Thư viện chưa cài hoặc model chưa tải được thì báo lỗi riêng (`SpeakerError`). Pipeline bắt lỗi này và chỉ ghi cảnh báo.
+
+### File kèm theo: `<video>.speakers.json`
+
+Kết quả ghi cạnh `.stt`, ví dụ `phim.mp4` thì có `phim.speakers.json`, theo cùng vòng đời với `.stt`:
+
+- được tạo cùng lúc với `.stt`;
+- bị xoá khi `.stt` bị xoá (tắt "giữ .stt" và dịch xong);
+- được ghi đè khi nhận dạng lại.
+
+Nhờ vậy "Dịch bản .stt có sẵn" dùng lại được nhãn mà không phải chạy lại.
+
+Nội dung:
+
+```json
+{
+  "version": 1,
+  "model": "Tinigon/pyannote-diarization-community-1",
+  "speakers": {"N1": {"gender": "nữ", "hz": 235, "seconds": 73.2}, "N2": {...}},
+  "cues": [{"start": 1.70, "speaker": "N1"}, {"start": 7.30, "speaker": null}, ...]
+}
+```
+
+- `cues` xếp đúng thứ tự câu trong `.stt`, kèm `start` để đối chiếu.
+- Khi đọc lại, nếu số câu hoặc mốc thời gian không khớp `.stt` (người dùng đã sửa tay `.stt`) thì gán lại theo mốc thời gian. Không gán được thì bỏ nhãn của câu đó.
+
+### Chạy ở đâu trong quy trình
+
+**Nhận dạng bằng Whisper (`_transcribe_one`):**
+- Ngay sau Whisper, trước khi xoá WAV tạm, chạy nhận người nói trên chính WAV gốc đó (bản đã tách audio, không phải bản tách nền).
+- Ghi `.speakers.json` cùng lúc với `.stt`.
+
+**Đọc phụ đề trên hình (OCR):** không có WAV sẵn, nên tự tách audio của video ra WAV tạm (`audio.extract_audio`), chạy xong thì xoá.
+
+**Nạp model:**
+- Nạp một lần đầu loạt, giữ suốt vòng nhận dạng, trả khỏi card cùng lúc trả Whisper.
+- Cùng vị trí với Whisper ở `_release` (chế độ "Nhận dạng hết rồi mới dịch") và ở `finally` của `run`.
+
+**Hết VRAM:** bắt `torch.cuda.OutOfMemoryError` khi chạy pyannote, ghi cảnh báo, bỏ nhãn cho video đó và đi tiếp.
+- Không được để lỗi này rơi vào nhánh `OutOfMemoryError` hiện có của `run` (nhánh đó dừng cả loạt).
+
+**Không có CUDA:** chạy bằng CPU, ghi nhật ký "chậm hơn".
+
+**Chạy tiếp từ `.stt` của lần trước** (`_recognize` dùng lại `.stt`, `needs_transcribe` là False): nếu thiếu `.speakers.json` thì chạy nhận người nói trên WAV mà `schedule()` đã tách sẵn (chế độ Whisper), hoặc tự tách audio (chế độ OCR). Như vậy hành vi giống hệt `translate_existing`.
+
+**Dịch lại bản `.stt` có sẵn (`translate_existing`):**
+- Có `.speakers.json` thì dùng.
+- Chưa có, mà tuỳ chọn đang bật và thư viện đã cài: tách audio từ video, chạy nhận người nói, ghi file rồi mới dịch.
+
+**Chạy khi nào:** khi tuỳ chọn bật và có dịch. Không dịch thì nhãn vô dụng (không gắn vào `.srt`), nên bỏ qua.
+
+### Gửi cho AI dịch
+
+`SubtitleTranslation.translate` nhận thêm một tham số không bắt buộc: danh sách nhãn song song với `texts` (mỗi phần tử là `N1 · nữ`, hoặc `None`), cùng bảng tóm tắt người nói.
+
+Không có nhãn thì prompt giữ y như hôm nay (các test hiện có không đổi).
+
+Có nhãn thì:
+
+- **Mỗi dòng trong payload** có thêm trường `"nguoi_noi": "N1 (nữ)"`. Câu không có nhãn thì không có trường này.
+- **Các câu ngữ cảnh** (12 câu trước lô) cũng mang nhãn, để AI thấy được ai đang nói với ai qua ranh giới lô.
+- **Thêm một khối quy tắc vào prompt**, đặt trước "Yêu cầu riêng của người dùng" để yêu cầu riêng vẫn đứng sau và được ưu tiên hơn. Ý chính:
+  - Danh sách người nói kèm giới tính và độ dài lời thoại, ví dụ: N1 nữ 73 giây, N2 nam 107 giây.
+  - Đại từ người nói tự xưng phải hợp giới tính của người nói: người nói nữ thì không tự xưng "anh".
+  - Người nghe thường là người nói câu ngay trước hoặc ngay sau (khác người nói hiện tại). Gọi người nghe theo giới tính của người đó, ví dụ "Cảm ơn chị/cô/em", không mặc định "anh".
+  - Nhãn tự động có thể sai ở đoạn có nhạc hoặc câu rất ngắn. Ngữ cảnh lời thoại mâu thuẫn rõ ràng thì tin ngữ cảnh.
+  - `chưa rõ` thì đoán theo ngữ cảnh như cũ.
+- Gemini và LLM trên máy dùng chung prompt này, vì cả hai đi qua `SubtitleTranslation`.
+
+### Giao diện và cài đặt
+
+- **Cài đặt mới:** `Settings.speaker_detection: bool = True`.
+  - Mặc định bật, vì chạy nhanh và chỉ giúp xưng hô tốt hơn.
+  - Chưa cài thư viện thì tự bỏ qua, mỗi lượt chạy chỉ ghi một dòng nhật ký.
+- **Ô tích "Nhận giọng nam/nữ khi dịch"** ở trang nhận dạng, khu `tools`, cạnh "Tách giọng khỏi nhạc nền".
+  - Chưa cài thì hiện chữ mờ "chưa cài, chạy setup_gpu.bat", giống ô tách nền.
+  - Thêm một câu vào đoạn gợi ý bên dưới: ô này làm gì, tốn khoảng 1–2 phút cho mỗi giờ video, chỉ chạy khi có dịch.
+- **CLI:** thêm `--no-speakers` để tắt, theo kiểu các cờ hiện có trong `cli.py`.
+- **Nhật ký, mỗi video một dòng**, ví dụ: `Người nói: 4 người (N1 nữ, N2 nữ, N3 nữ, N4 nữ) · 8 giây`.
+- **Khung Xem trước:** khi có `.speakers.json` cạnh video, mỗi dòng trong danh sách câu hiện nhãn mờ `N1 nữ` trước nội dung. Không có thì giữ nguyên như hiện nay.
+  - Vì file này đi cùng `.stt`, nhãn chỉ hiện khi bật "Giữ bản nguyên ngữ .stt", hoặc trong lúc chờ dịch ở chế độ "Nhận dạng hết rồi mới dịch". Sau một lượt dịch bình thường thì không còn nhãn.
+  - Chấp nhận như vậy, để không ghi thêm file cạnh video (quyết định của người viết thiết kế, người dùng chưa yêu cầu nhãn ở Xem trước). Phần việc ở Xem trước vì thế chỉ cần lo trường hợp đó.
+
+### Cài đặt và tài liệu
+
+- `requirements-gpu.txt`: thêm `pyannote.audio>=4.2`, kèm chú thích.
+- `setup_gpu.bat`: cập nhật dòng mô tả. Builder quyết định có thêm `torchaudio` vào bước 1 không (xem phần thư viện).
+- `README.md`: thêm mục "Nhận người nói" (làm gì, cài thế nào, file `.speakers.json`, nguồn và giấy phép model CC-BY-4.0, ghi công pyannote).
+
+### Kiểm thử
+
+- **Test riêng cho `speakers.py`** dùng dữ liệu giả, không cần pyannote:
+  - cao độ của sóng sin 120 Hz và 220 Hz;
+  - ngưỡng giới tính và trường hợp `chưa rõ`;
+  - gán người cho câu (chồng lấn, lấy gần nhất, để trống);
+  - đặt tên `N1`, `N2` theo thứ tự xuất hiện;
+  - đọc/ghi `.speakers.json`, và trường hợp `.stt` đã bị sửa.
+- **Test prompt:** không nhãn thì prompt y như cũ; có nhãn thì có trường `nguoi_noi`, có khối quy tắc, và khối quy tắc đứng trước "Yêu cầu riêng của người dùng".
+- **Test pipeline** với bộ nhận người nói giả:
+  - ghi và xoá `.speakers.json` theo `.stt`;
+  - lỗi và hết VRAM không làm hỏng việc dịch;
+  - `translate_existing` dùng file có sẵn;
+  - chế độ OCR tự tách audio.
+- **Test thật** đánh dấu riêng và tự bỏ qua khi chưa cài pyannote hoặc chưa có model (giống `real_player`): chạy trên một đoạn âm thanh mẫu tạo bằng ffmpeg.
+- **Hai đoạn thử và đáp án** (chỉ đọc file ở ổ J, mọi thứ sinh ra đặt trong thư mục tạm):
+  - **Hsin:** `J:\Video\Tiktok\Wuthering Waves Cinematic Short _ Hsin's Trail [O2W0r2k_aSM].mp4`, dài 373 giây. Bản dịch cũ (có lỗi "anh") nằm ở file `.srt` cùng tên, gồm 45 câu. Đáp án: mọi người nói đều là nữ.
+  - **Gemini Man:** âm thanh của `J:\Video\Gemini Man 2019 1080p 3D Atmos VSUB - 3D_MVC.mk3d`, cắt từ giây 600, dài 900 giây:
+    `ffmpeg -ss 600 -t 900 -i <phim> -map 0:a:0 -ac 1 -ar 16000 a.wav`.
+    Phụ đề là `J:\Video\GEMINI_MAN_3D_REMUX.srt`, lấy các câu có `600 ≤ start` và `end ≤ 1500` rồi trừ 600 giây, được 215 câu. Đánh số từ 1 theo thứ tự đó.
+  - **Đáp án 13 câu Gemini Man** (đoán người nói theo lời thoại tiếng Việt, chưa nghe lại):
+    - Henry, nam: câu 84 "Cô sống ở đâu?", 94 "Tôi có một chiếc bovvrider…", 117 "Patterson cử cô tới hả?", 137 "Điều đó không làm cô khó chịu sao?", 142 "Cô muốn quá giang về nhà không?", 155 "Xin chào, tôi là Jack…".
+    - Danny, nữ: câu 65 "Hầu hết mấy gã đều thử tặng hoa…", 112 "Tại sao anh lại nói vậy?", 113 "Anh lấy nó ở đâu thế?", 120 "Bố tôi từng phục vụ cho FBI.", 143 "Không, cảm ơn, nhà tôi ngay kia rồi.", 194 "Mày có thể nói tao nghe ngay…", 205 "Điều gì làm anh thấy sợ?…".
+    - Ngoài giới tính, các câu của Henry phải chung một nhãn, các câu của Danny chung một nhãn khác. Riêng câu 94, 155 và 194 được phép mang nhãn khác (bản thử cũng vậy).
+  - Bản thử (`spike.py`) nằm trong thư mục tạm của phiên làm việc, có thể đã bị xoá. Cách dựng lại đoạn thử ở trên là đủ.
+- **Thử tay trước khi giao:**
+  - Dịch lại video Hsin. Không còn câu nào tự xưng "anh", và "Thank you." không còn dịch thành "Cảm ơn anh".
+  - Chạy đoạn Gemini Man 15 phút. Nhãn Henry/Danny đúng như bảng ở trên.
+  - Chỉ đọc file trong ổ J. Mọi file sinh ra đặt trong thư mục tạm.
+
+## Để builder tự quyết
+
+- Chia hàm và đặt tên trong `speakers.py`, miễn đúng các hành vi trên.
+- Có thêm `torchaudio` bản cu128 vào `setup_gpu.bat` hay không.
+- Tinh chỉnh ngưỡng cao độ trong khoảng hợp lý, giữ đúng kết quả trên hai đoạn thử.
+- Câu chữ chính xác trong khối quy tắc của prompt, miễn đủ các ý đã nêu.
