@@ -9,7 +9,10 @@ Kết quả được gửi cho AI dịch để chọn xưng hô, và được gh
 
 from __future__ import annotations
 
+import json
+import os
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Sequence
 
 import numpy as np
@@ -20,6 +23,12 @@ MALE = "male"
 FEMALE = "female"
 UNKNOWN = "unknown"
 GENDER_VI = {MALE: "nam", FEMALE: "nữ", UNKNOWN: "chưa rõ"}
+
+SUFFIX = ".speakers.json"
+MODEL_REPO = "Tinigon/pyannote-diarization-community-1"
+FILE_VERSION = 1
+# Trình phát và app ghép theo số thứ tự câu khi mọi mốc lệch không quá chừng này.
+ALIGN_SECONDS = 0.5
 
 # (giây bắt đầu, giây kết thúc, nhãn thô của pyannote)
 Turn = tuple[float, float, str]
@@ -168,3 +177,72 @@ def build_map(cues: Sequence[Cue], turns: Sequence[Turn],
 
     raw = assign(cues, ordered)
     return SpeakerMap(found, [names[label] if label is not None else None for label in raw])
+
+
+# --- File <video>.speakers.json (hợp đồng với trình phát, phiên bản 1) ---
+
+def path_for(video: Path) -> Path:
+    return video.with_name(video.stem + SUFFIX)
+
+
+def save_file(path: Path, smap: SpeakerMap, cues: Sequence[Cue], model: str = MODEL_REPO) -> None:
+    data = {
+        "version": FILE_VERSION,
+        "generator": "VideoOCR",
+        "model": model,
+        "speakers": {name: {"gender": sp.gender, "hz": sp.hz, "seconds": sp.seconds}
+                     for name, sp in smap.speakers.items()},
+        "cues": [{"start": round(cue.start, 2), "end": round(cue.end, 2),
+                  "speaker": smap.cues[i] if i < len(smap.cues) else None}
+                 for i, cue in enumerate(cues)],
+    }
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def _realign(saved: list[tuple[float, float, str | None]], cues: Sequence[Cue]) -> list[str | None]:
+    if len(saved) == len(cues) and all(abs(s[0] - c.start) <= ALIGN_SECONDS
+                                        for s, c in zip(saved, cues)):
+        return [s[2] for s in saved]
+    result: list[str | None] = []
+    for cue in cues:
+        best, best_shared = None, 0.0
+        for start, end, name in saved:
+            shared = _overlap(cue.start, cue.end, start, end)
+            if shared > best_shared:
+                best, best_shared = name, shared
+        result.append(best)
+    return result
+
+
+def load_file(path: Path, cues: Sequence[Cue]) -> SpeakerMap | None:
+    """Đọc lại file đã ghi; .srt bị sửa tay thì gán lại theo mốc thời gian."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
+        version = data["version"]
+        if isinstance(version, bool) or not isinstance(version, (int, float)):
+            return None
+        found: dict[str, Speaker] = {}
+        for name, raw in data["speakers"].items():
+            gender = raw.get("gender")
+            hz = raw.get("hz")
+            found[str(name)] = Speaker(
+                gender if gender in GENDER_VI else UNKNOWN,
+                int(hz) if isinstance(hz, (int, float)) and not isinstance(hz, bool) else None,
+                float(raw.get("seconds") or 0.0))
+        saved = []
+        for raw in data["cues"]:
+            name = raw.get("speaker")
+            saved.append((float(raw["start"]), float(raw["end"]),
+                          name if name in found else None))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+    return SpeakerMap(found, _realign(saved, cues))
+
+
+def preview_labels(video: Path, cues: Sequence[Cue]) -> list[str | None] | None:
+    smap = load_file(path_for(video), cues)
+    if smap is None:
+        return None
+    return [smap.short_for(i) for i in range(len(cues))]
