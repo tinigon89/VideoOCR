@@ -236,6 +236,20 @@ def _buttons(style: ttk.Style, ui: str) -> None:
                     anchor="center")
     style.map("Quiet.TButton", foreground=[("disabled", FAINT)])
 
+    # Nút đang chọn của thanh chuyển (Xem trước: Cả hai / Gốc / Dịch).
+    rounded.button_style(
+        style, "QuietOn.TButton", R_BUTTON, PANEL,
+        {
+            "": (ACCENT_SOFT, None),
+            "active": (ACCENT_SOFT, None),
+            "pressed": (LINE, None),
+            "disabled": (ACCENT_SOFT, None),
+        },
+        padding=(10, 5),
+    )
+    style.configure("QuietOn.TButton", foreground=ACCENT_DEEP,
+                    font=(ui, SIZE_HINT, "bold"), anchor="center")
+
 
 def _fields(style: ttk.Style) -> None:
     for prefix, background in (("Rounded", SURFACE), ("Card", PANEL)):

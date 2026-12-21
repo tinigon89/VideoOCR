@@ -67,6 +67,19 @@ tính còn lệch nhiều.
 
 Lúc không chạy, vòng tròn cho biết thư mục đang mở đã làm xong bao nhiêu phần.
 
+### Xem trước
+
+Phần dưới thẻ Tiến độ hiện nội dung của dòng đang chọn trong bảng, để soát mà không
+phải mở file. Đang chạy mà chưa chọn dòng nào thì nó hiện file vừa xong.
+
+- **Chế độ Phụ đề**: có cả `.stt` (bản gốc) và `.srt` (bản dịch) thì chọn được
+  **Cả hai** (câu gốc in nhạt ngay trên câu dịch, cùng mốc giờ), **Gốc** hoặc
+  **Dịch**. Muốn xem song song thì bật *Giữ bản nguyên ngữ .stt*, vì mặc định app
+  xoá `.stt` sau khi dịch xong.
+- **Chế độ Văn bản**: **Chép lời** (`.txt`) hoặc **Biên tập** (`.docx`).
+
+Chữ trong khung chỉ đọc, bôi đen và chép (Ctrl+C) được. Muốn sửa thì bấm **Mở file**.
+
 ### Bảng danh sách video
 
 Ngay khi chọn thư mục, app quét và liệt kê từng video kèm **dung lượng** và **tình
@@ -621,6 +634,7 @@ videoocr/
   ocr.py          Đọc phụ đề in trên hình bằng RapidOCR (CPU hoặc GPU), gộp khung thành câu
   region_picker.py Hộp thoại khoanh vùng phụ đề trên khung hình
   dropping.py     Kéo thả thư mục, file từ Explorer vào cửa sổ
+  preview.py      Khung Xem trước: bản gốc, bản dịch, bản chép lời
   subtitle.py     Cắt dòng (riêng cho CJK và Latin), dựng nội dung SRT
   cleaner.py      Lọc câu rác và khối lặp
   chinese.py      Chuyển giản thể <-> phồn thể bằng OpenCC

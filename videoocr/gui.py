@@ -32,6 +32,7 @@ from tkinter import filedialog, messagebox, ttk
 from . import dropping, pipeline, rounded, theme
 from . import ocr as ocr_mod
 from . import separator as separator_mod
+from .preview import Preview
 from .region_picker import pick_region
 from .config import (
     CHINESE_VARIANTS,
@@ -608,6 +609,7 @@ class App(ttk.Frame):
         self.tree.bind("<B1-Motion>", self._drag_move)
         self.tree.bind("<ButtonRelease-1>", self._drag_end)
         self.tree.bind("<Double-1>", self._on_double_click)
+        self.tree.bind("<<TreeviewSelect>>", lambda _e: self._preview_selected(), add="+")
 
         tools = ttk.Frame(frame, style="OnCard.TFrame")
         tools.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(8, 0))
@@ -887,8 +889,9 @@ class App(ttk.Frame):
 
         ttk.Label(card, text="Tiến độ", style="CardTitle.TLabel").grid(
             row=0, column=0, columnspan=2, sticky="w")
-        self.ring = Ring(card, size=184, thickness=14, fonts=self.fonts)
-        self.ring.grid(row=1, column=0, columnspan=2, pady=(14, 14))
+        # Vòng nhỏ lại để nhường chỗ cho khung Xem trước bên dưới.
+        self.ring = Ring(card, size=164, thickness=12, fonts=self.fonts)
+        self.ring.grid(row=1, column=0, columnspan=2, pady=(10, 10))
 
         self.var_file = tk.StringVar(value="")
         ttk.Label(card, textvariable=self.var_file, style="FileName.TLabel",
@@ -900,7 +903,7 @@ class App(ttk.Frame):
 
         self.bar_file = ttk.Progressbar(card, maximum=100,
                                         style="CardPill.Horizontal.TProgressbar")
-        self.bar_file.grid(row=4, column=0, columnspan=2, sticky="ew", pady=(10, 18))
+        self.bar_file.grid(row=4, column=0, columnspan=2, sticky="ew", pady=(10, 14))
 
         self.tiles: dict[str, tk.StringVar] = {}
         for index, (key, label) in enumerate((
@@ -912,15 +915,18 @@ class App(ttk.Frame):
                 row=row, column=col, sticky="w")
             self.tiles[key] = tk.StringVar(value="—")
             ttk.Label(card, textvariable=self.tiles[key], style="TileValue.TLabel").grid(
-                row=row + 1, column=col, sticky="w", pady=(0, 10))
+                row=row + 1, column=col, sticky="w", pady=(0, 8))
 
-        card.rowconfigure(9, weight=1)
+        ttk.Separator(card).grid(row=9, column=0, columnspan=2, sticky="ew", pady=(2, 10))
+        self.preview = Preview(card, self.fonts)
+        self.preview.grid(row=10, column=0, columnspan=2, sticky="nsew")
+        card.rowconfigure(10, weight=1)
         self.btn_start = ttk.Button(card, text=START_LABEL[self.mode],
                                     style="CardAccent.TButton", command=self._start)
-        self.btn_start.grid(row=10, column=0, columnspan=2, sticky="ew", pady=(8, 0))
+        self.btn_start.grid(row=11, column=0, columnspan=2, sticky="ew", pady=(12, 0))
         self.btn_stop = ttk.Button(card, text="Dừng", style="CardRounded.TButton",
                                    command=self._stop, state="disabled")
-        self.btn_stop.grid(row=11, column=0, columnspan=2, sticky="ew", pady=(8, 0))
+        self.btn_stop.grid(row=12, column=0, columnspan=2, sticky="ew", pady=(8, 0))
 
     # ----- widget dùng lại ------------------------------------------------
 
@@ -1189,6 +1195,7 @@ class App(ttk.Frame):
         self._update_heading_mark()
         self._show_empty_state()
         self._update_summary()
+        self._preview_selected()
 
     def _show_empty_state(self) -> None:
         if self.tree.get_children():
@@ -1333,6 +1340,33 @@ class App(ttk.Frame):
         if entry is None:
             return None
         return entry.srt if self.mode == "srt" else entry.docx
+
+    # ----- xem trước ------------------------------------------------------
+
+    def _preview_hint(self, entry: Entry) -> str:
+        if (self.mode == "srt" and self.var_translate.get() and not self.var_keep_stt.get()
+                and has_subtitle(entry.srt) and not has_subtitle(entry.stt)):
+            return "Bật “Giữ bản nguyên ngữ .stt” để xem song song bản gốc và bản dịch."
+        return ""
+
+    def _preview_key(self, key: str | None) -> None:
+        if not hasattr(self, "preview"):
+            return
+        entry = self.by_path.get(key) if key else None
+        if entry is None or not self._in_mode(key):
+            self.preview.clear(mode=self.mode)
+            return
+        self.preview.show(entry, self.mode, self._preview_hint(entry))
+
+    def _preview_selected(self) -> None:
+        self._preview_key(self._current_key())
+
+    def _preview_finished(self, path) -> None:
+        """Một file vừa xong: hiện nó nếu chưa chọn dòng nào, vẽ lại nếu đang xem nó."""
+        key = str(path)
+        current = self._current_key()
+        if current is None or current == key or current not in self.by_path:
+            self._preview_key(key)
 
     def _open_output(self, key: str | None = None) -> None:
         """Mở file kết quả của dòng đang chọn: .srt hay .docx tuỳ chế độ."""
@@ -2115,6 +2149,7 @@ class App(ttk.Frame):
             self._set_state(event.path, "stt", f"Xong · {event.cues} khối", "have")
             self._set_state(event.path, "srt", "Chờ dịch…", "wait")
             self._log(f"[{event.index}/{event.total}] {event.message}", event.level)
+            self._preview_finished(event.path)
 
         elif event.kind == "translating":
             self.var_status.set("Đang dịch sang tiếng Việt…")
@@ -2139,6 +2174,8 @@ class App(ttk.Frame):
                 self._apply_file_done(event)
             self._log(f"[{event.index}/{event.total}] {event.message}", event.level)
             self._update_meter()
+            if event.path is not None:
+                self._preview_finished(event.path)
 
         elif event.kind == "finished":
             self.var_file.set("")
