@@ -1452,3 +1452,54 @@ class TestSpeakerMinorFixes:
         with pytest.raises(RuntimeError):
             pipeline.run(translating_settings(folder))
         assert stub_environment["instance"].loaded is False
+
+
+class TestLanguageCheck:
+    @pytest.fixture
+    def heard(self, stub_environment, monkeypatch):
+        state = {"result": ("en", 0.95), "calls": 0}
+
+        def detect_language(self, wav):
+            state["calls"] += 1
+            return state["result"]
+
+        monkeypatch.setattr(FakeTranscriber, "detect_language", detect_language, raising=False)
+        return state
+
+    def warnings(self, events):
+        return [e.message for e in events if e.level == "warn" and "Ngôn ngữ nói" in e.message]
+
+    def test_warns_when_video_sounds_like_another_language(self, heard, folder):
+        events = []
+        summary = pipeline.run(make_settings(folder, language="zh"), events.append)
+        warns = self.warnings(events)
+        assert len(summary.done) == 2 and len(warns) == 2
+        assert "phim1.mp4" in warns[0] and "Tiếng Anh" in warns[0] and "Tiếng Trung" in warns[0]
+
+    def test_no_warning_when_language_matches(self, heard, folder):
+        heard["result"] = ("zh", 0.99)
+        events = []
+        pipeline.run(make_settings(folder, language="zh"), events.append)
+        assert self.warnings(events) == []
+
+    def test_no_warning_when_unsure(self, heard, folder):
+        heard["result"] = ("en", 0.5)
+        events = []
+        pipeline.run(make_settings(folder, language="zh"), events.append)
+        assert self.warnings(events) == []
+
+    def test_cantonese_counts_as_chinese(self, heard, folder):
+        heard["result"] = ("yue", 0.9)
+        events = []
+        pipeline.run(make_settings(folder, language="zh"), events.append)
+        assert self.warnings(events) == []
+
+    def test_auto_language_skips_the_check(self, heard, folder):
+        pipeline.run(make_settings(folder, language=None))
+        assert heard["calls"] == 0
+
+    def test_detection_failure_is_silent(self, heard, folder):
+        heard["result"] = None
+        events = []
+        summary = pipeline.run(make_settings(folder, language="zh"), events.append)
+        assert len(summary.done) == 2 and self.warnings(events) == []

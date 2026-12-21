@@ -22,6 +22,8 @@ _ABBREVIATIONS = {"mr.", "mrs.", "ms.", "dr.", "st.", "jr.", "sr.", "prof.", "vs
 _INITIALS = re.compile(r"^(?:[A-Za-z]\.){2,}$")
 
 MIN_CUE_DURATION = 0.3
+# Câu ngắn hơn chừng này được giữ thêm trên màn hình, nếu khoảng lặng phía sau còn trống.
+READABLE_DURATION = 1.0
 _SOFT_BREAK_RATIO = 0.6
 
 
@@ -263,6 +265,11 @@ def finalize_cues(
             cue.end = cue.start + MIN_CUE_DURATION
         if i + 1 < len(out) and cue.end > out[i + 1].start:
             cue.end = max(out[i + 1].start, cue.start + 0.05)
+        if cue.end - cue.start < READABLE_DURATION:
+            # Whisper hay cho câu ngắn ("Take a look.") chỉ vài phần mười giây: kéo dài
+            # vào khoảng lặng phía sau cho kịp đọc, không lấn sang câu kế tiếp.
+            limit = out[i + 1].start if i + 1 < len(out) else float("inf")
+            cue.end = max(cue.end, min(cue.start + READABLE_DURATION, limit))
 
     return out
 

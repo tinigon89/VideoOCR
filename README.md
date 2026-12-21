@@ -185,7 +185,7 @@ tiếng Việt. Đổi chế độ thì bảng đổi luôn hai cột trạng th
 
 | Mục | Ý nghĩa |
 |---|---|
-| **Ngôn ngữ nói** | Nằm ở thẻ tuỳ chọn của từng chế độ, mỗi chế độ nhớ riêng. Chọn cố định chính xác hơn để máy tự đoán. |
+| **Ngôn ngữ nói** | Nằm ở thẻ tuỳ chọn của từng chế độ, mỗi chế độ nhớ riêng. Chọn cố định chính xác hơn để máy tự đoán. Chọn sai thì Whisper bị ép nghe thành tiếng đó, bỏ sót câu và nghe sai chữ; app nghe thử 2 phút đầu mỗi video và cảnh báo trong nhật ký khi thấy video nói tiếng khác. |
 | **Model** | `large-v3` chính xác nhất. `medium`/`small` nhanh hơn nhưng kém hơn rõ rệt với tiếng Trung. `distil-large-v3` nhanh gấp đôi nhưng **chỉ hiểu tiếng Anh**. Dưới ô ngôn ngữ có dòng gợi ý model hợp với ngôn ngữ đang chọn, chuyển màu cam khi bạn chọn model không phù hợp. |
 | **Chữ Trung** | Ép kết quả về giản thể hoặc phồn thể. Whisper trả về lẫn lộn cả hai nên bước này khá cần. |
 | **Compute type** | `float16` cho GPU. Nếu báo hết VRAM thì đổi sang `int8_float16`. |

@@ -195,6 +195,23 @@ class TestFinalizeCues:
         cues = finalize_cues([Cue(1.0, 1.01, "你好")])
         assert cues[0].end - cues[0].start >= 0.3
 
+    def test_short_cue_is_held_into_following_silence(self):
+        # "Take a look." chỉ 0,3 giây, sau đó im 8 giây: giữ đủ 1 giây cho kịp đọc.
+        cues = finalize_cues([Cue(121.13, 121.43, "Take a look."), Cue(129.0, 130.0, "x")])
+        assert cues[0].start == 121.13 and abs(cues[0].end - 122.13) < 1e-6
+
+    def test_short_cue_never_runs_into_the_next(self):
+        cues = finalize_cues([Cue(0.0, 0.3, "a"), Cue(0.6, 2.0, "b")])
+        assert cues[0].end == 0.6
+
+    def test_last_short_cue_is_held_too(self):
+        cues = finalize_cues([Cue(5.0, 5.4, "Bye.")])
+        assert abs(cues[0].end - 6.0) < 1e-6
+
+    def test_long_enough_cue_is_untouched(self):
+        cues = finalize_cues([Cue(0.0, 1.5, "a"), Cue(9.0, 10.0, "b")])
+        assert cues[0].end == 1.5
+
     def test_trims_overlap_between_neighbours(self):
         cues = finalize_cues([Cue(0.0, 5.0, "你好"), Cue(2.0, 6.0, "再见")])
         assert cues[0].end <= cues[1].start

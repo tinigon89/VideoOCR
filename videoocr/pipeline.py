@@ -18,7 +18,7 @@ from . import chinese, cleaner, gpu, transcript
 from . import ocr as ocr_mod
 from . import separator as separator_mod
 from . import speakers as speakers_mod
-from .config import DEFAULT_ZH_PROMPT, Settings, resolve_model_dir
+from .config import DEFAULT_ZH_PROMPT, LANGUAGES, Settings, resolve_model_dir
 from .document import DocInfo, read_docx, render_docx, title_from_filename
 from .editor import DocumentEditor
 from .scanner import (
@@ -943,6 +943,8 @@ def _transcribe_one(
                 source = separator.separate(job.video, wav.with_name(f"{wav.stem}_giong.wav"))
             except separator_mod.SeparationError as exc:
                 emit(Event(kind="log", level="warn", message=f"{exc} Nhận dạng bản gốc."))
+        if settings.language:
+            _check_language(transcriber, source, settings.language, job.video, emit)
         words, detected = transcriber.transcribe(
             source, language=settings.language, initial_prompt=prompt, on_progress=report,
         )
@@ -959,6 +961,42 @@ def _transcribe_one(
         if source != wav:
             source.unlink(missing_ok=True)
     return cues, detected, found
+
+
+# Chắc chắn từ mức này trở lên mới cảnh báo, để nhạc nền hay câu lẫn tiếng khác không báo nhầm.
+LANGUAGE_WARN_PROBABILITY = 0.7
+# Những mã Whisper có thể trả về cho cùng một lựa chọn trong app.
+_SAME_LANGUAGE = {"yue": "zh"}
+
+
+def _language_name(code: str) -> str:
+    for label, value in LANGUAGES:
+        if value == code:
+            # "English (Tiếng Anh)" thành "Tiếng Anh"; "Tiếng Việt" giữ nguyên.
+            return label[label.find("(") + 1:-1] if "(" in label else label
+    return code
+
+
+def _check_language(transcriber, wav: Path, chosen: str, video: Path, emit: Emit) -> None:
+    """Cảnh báo khi đầu video nghe như một tiếng khác hẳn tiếng đang chọn.
+
+    Chọn sai ngôn ngữ thì Whisper bị ép nghe thành tiếng đó: bỏ sót câu, nghe sai
+    chữ (tên "Hsin" thành 新娘), và bản dịch hỏng theo.
+    """
+    detect = getattr(transcriber, "detect_language", None)
+    if detect is None:
+        return
+    found = detect(wav)
+    if not found:
+        return
+    heard, probability = found
+    heard = _SAME_LANGUAGE.get(heard, heard)
+    if heard == chosen or probability < LANGUAGE_WARN_PROBABILITY:
+        return
+    emit(Event(kind="log", level="warn", message=(
+        f"{video.name}: nghe như {_language_name(heard)} ({probability:.0%}) nhưng ô "
+        f"Ngôn ngữ nói đang là {_language_name(chosen)}. Chọn sai thì Whisper bỏ sót câu "
+        "và nghe sai chữ: nên dừng lại, đổi ngôn ngữ rồi chạy lại.")))
 
 
 def _load_reader(settings: Settings, emit: Emit) -> "ocr_mod.SubtitleReader":

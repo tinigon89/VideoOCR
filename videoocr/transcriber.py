@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import wave
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
@@ -11,6 +12,9 @@ from .subtitle import Word
 
 # Phải khai báo thư mục DLL của CUDA trước khi ctranslate2 được nạp.
 gpu.register_cuda_dll_directories()
+
+# Đoạn đầu video dùng để đoán ngôn ngữ (bỏ nhạc mở đầu bằng VAD rồi mới nghe).
+LANGUAGE_CHECK_SECONDS = 120
 
 _OOM_MARKERS = ("out of memory", "bad_alloc", "cublas_status_alloc_failed", "cuda failed with error")
 
@@ -159,6 +163,28 @@ class Transcriber:
         if self.separator is not None:
             self.separator.unload()
             self.separator = None
+
+    def detect_language(self, wav: Path) -> tuple[str, float] | None:
+        """Whisper nghe đầu video và đoán tiếng gì: (mã ngôn ngữ, độ chắc chắn).
+
+        Chỉ dùng để cảnh báo, nên lỗi gì cũng trả None thay vì làm hỏng video.
+        """
+        try:
+            import numpy as np
+            if self._model is None:
+                self.load()
+            with wave.open(str(wav), "rb") as f:
+                rate, channels, width = f.getframerate(), f.getnchannels(), f.getsampwidth()
+                raw = f.readframes(min(f.getnframes(), LANGUAGE_CHECK_SECONDS * rate))
+            if rate != 16000 or width != 2:
+                return None
+            samples = np.frombuffer(raw, dtype="<i2").astype(np.float32) / 32768.0
+            if channels > 1:
+                samples = samples.reshape(-1, channels).mean(axis=1)
+            language, probability, _ = self._model.detect_language(audio=samples, vad_filter=True)
+            return str(language), float(probability)
+        except Exception:
+            return None
 
     def supports_language(self, language: str | None) -> bool:
         if self.model_name in ENGLISH_ONLY_MODELS:
