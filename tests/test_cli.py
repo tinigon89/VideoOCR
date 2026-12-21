@@ -45,3 +45,17 @@ def test_sidebar_step_names_follow_the_source():
 def test_ai_after_all():
     assert not settings_for().ai_after_all
     assert settings_for("--ai-after-all").ai_after_all
+
+
+def test_speakers_on_by_default():
+    settings = settings_for()
+    assert settings.speaker_detection and settings.speaker_export
+
+
+def test_no_speakers_flag():
+    assert not settings_for("--no-speakers").speaker_detection
+
+
+def test_no_speaker_file_flag():
+    settings = settings_for("--no-speaker-file")
+    assert not settings.speaker_export and settings.speaker_detection

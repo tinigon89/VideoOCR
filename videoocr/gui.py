@@ -32,6 +32,7 @@ from tkinter import filedialog, messagebox, ttk
 from . import dropping, pipeline, rounded, theme
 from . import ocr as ocr_mod
 from . import separator as separator_mod
+from . import speakers as speakers_mod
 from .preview import Preview
 from .region_picker import pick_region
 from .config import (
@@ -698,6 +699,22 @@ class App(ttk.Frame):
             ttk.Label(tools, text="chưa cài, chạy setup_gpu.bat",
                       style="CardMuted.TLabel").grid(
                 row=1, column=4, sticky="w", pady=(8, 0))
+        self.speakers_installed = speakers_mod.available()
+        self.var_speakers = tk.BooleanVar(value=True)
+        ttk.Checkbutton(tools, text="Nhận người nói (giọng nam/nữ)", variable=self.var_speakers,
+                        style="OnCard.TCheckbutton").grid(
+            row=2, column=0, columnspan=2, sticky="w", pady=(8, 0), padx=(0, 22))
+        self.var_speaker_file = tk.BooleanVar(value=True)
+        self.chk_speaker_file = ttk.Checkbutton(
+            tools, text="Lưu cho trình phát (.speakers.json)", variable=self.var_speaker_file,
+            style="OnCard.TCheckbutton")
+        self.chk_speaker_file.grid(row=2, column=2, columnspan=2, sticky="w", pady=(8, 0))
+        if not self.speakers_installed:
+            ttk.Label(tools, text="chưa cài, chạy setup_gpu.bat",
+                      style="CardMuted.TLabel").grid(
+                row=2, column=4, sticky="w", pady=(8, 0))
+        self.var_speakers.trace_add("write", lambda *_: self._sync_speaker_file())
+        self._sync_speaker_file()
 
         hint = ttk.Label(card, style="CardHint.TLabel", justify="left", text=(
             "large-v3 chính xác nhất cho tiếng Trung và tiếng Việt. Báo hết VRAM thì đổi "
@@ -708,7 +725,11 @@ class App(ttk.Frame):
             "nghe bản chỉ còn giọng người: cần card NVIDIA, thêm chừng 1 phút cho mỗi 5 phút "
             "video, và không phải video nào cũng nghe tốt hơn nên mặc định tắt. Nhận dạng "
             "hết rồi mới dịch: nghe xong cả loạt, trả Whisper khỏi card rồi mới dịch hay "
-            "biên tập, để LLM trên máy có thêm VRAM; nên bật khi card dưới 16 GB."))
+            "biên tập, để LLM trên máy có thêm VRAM; nên bật khi card dưới 16 GB. "
+            "Nhận người nói nghe xem ai đang nói và giọng nam hay nữ, để AI dịch xưng hô "
+            "đúng; thêm chừng 1–2 phút cho mỗi giờ video. Lưu cho trình phát ghi file "
+            ".speakers.json cạnh phụ đề để trình phát như MC3D Player đọc bằng giọng "
+            "nam/nữ."))
         hint.grid(row=4, column=0, columnspan=4, sticky="ew", pady=(10, 0))
         self._wrap(hint)
 
@@ -972,6 +993,11 @@ class App(ttk.Frame):
         """Chú thích tự xuống dòng theo bề rộng thật của cửa sổ."""
         label.bind("<Configure>",
                    lambda e, w=label: w.configure(wraplength=max(e.width - 8, 220)))
+
+    def _sync_speaker_file(self) -> None:
+        """Ô "Lưu cho trình phát" chỉ bấm được khi đang nhận người nói và đã cài thư viện."""
+        usable = self.speakers_installed and self.var_speakers.get()
+        self.chk_speaker_file.state(["!disabled"] if usable else ["disabled"])
 
     # ----- điều hướng -----------------------------------------------------
 
@@ -1573,6 +1599,8 @@ class App(ttk.Frame):
         self.var_vad.set(s.vad_filter)
         self.var_gap_fill.set(s.vad_gap_fill)
         self.var_separate.set(s.vocal_separation)
+        self.var_speakers.set(s.speaker_detection)
+        self.var_speaker_file.set(s.speaker_export)
         self.var_ai_after.set(s.ai_after_all)
         self.preview.set_volume(max(0, min(100, int(s.preview_volume))), bool(s.preview_muted))
         self.var_source.set(next((label for label, code in SOURCES
@@ -1628,6 +1656,8 @@ class App(ttk.Frame):
         s.vad_filter = self.var_vad.get()
         s.vad_gap_fill = self.var_gap_fill.get()
         s.vocal_separation = self.var_separate.get()
+        s.speaker_detection = self.var_speakers.get()
+        s.speaker_export = self.var_speaker_file.get()
         s.ai_after_all = self.var_ai_after.get()
         s.preview_volume, s.preview_muted = self.preview.volume, self.preview.muted
         s.subtitle_source = self._source()
