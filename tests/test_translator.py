@@ -448,3 +448,56 @@ class TestBadResponses:
         t = GeminiTranslator(keys=["k1"])
         with pytest.raises(TranslationError):
             t.translate(["你好"])
+
+
+def smap(labels, genders):
+    """SpeakerMap giả: labels song song với các câu, genders cho từng người."""
+    from videoocr.speakers import Speaker, SpeakerMap
+    return SpeakerMap({name: Speaker(g, None, 10.0) for name, g in genders.items()}, list(labels))
+
+
+class TestSpeakers:
+    def test_no_speakers_prompt_unchanged(self, fake_api):
+        GeminiTranslator(keys=["k1"]).translate(["a", "b"])
+        prompt = sent_prompt(fake_api.bodies[0])
+        assert "nguoi_noi" not in prompt and "Người nói trong phim" not in prompt
+
+    def test_map_without_any_label_keeps_prompt_unchanged(self, fake_api):
+        GeminiTranslator(keys=["k1"]).translate(["a", "b"])
+        GeminiTranslator(keys=["k1"]).translate(["a", "b"], speakers=smap([None, None], {}))
+        assert sent_prompt(fake_api.bodies[0]) == sent_prompt(fake_api.bodies[1])
+
+    def test_lines_carry_speaker(self, fake_api):
+        GeminiTranslator(keys=["k1"]).translate(
+            ["Thank you.", "Little Sprout?"],
+            speakers=smap(["N1", "N2"], {"N1": "female", "N2": "male"}))
+        lines = sent_lines(fake_api.bodies[0])
+        assert lines[0]["nguoi_noi"] == "N1 (nữ)" and lines[1]["nguoi_noi"] == "N2 (nam)"
+
+    def test_unlabelled_lines_have_no_speaker_field(self, fake_api):
+        GeminiTranslator(keys=["k1"]).translate(
+            ["a", "b"], speakers=smap([None, "N1"], {"N1": "unknown"}))
+        lines = sent_lines(fake_api.bodies[0])
+        assert "nguoi_noi" not in lines[0] and lines[1]["nguoi_noi"] == "N1 (chưa rõ)"
+
+    def test_rules_block_before_user_instructions(self, fake_api):
+        GeminiTranslator(keys=["k1"], instructions="Dùng ta - ngươi.").translate(
+            ["a"], speakers=smap(["N1"], {"N1": "female"}))
+        prompt = sent_prompt(fake_api.bodies[0])
+        assert prompt.index("Người nói trong phim") < prompt.index("Yêu cầu riêng")
+        assert "N1: nữ" in prompt
+        assert 'không tự xưng "anh"' in prompt
+
+    def test_context_carries_speaker(self, fake_api):
+        GeminiTranslator(keys=["k1"], batch_size=3).translate(
+            ["a", "b", "c", "d"],
+            speakers=smap(["N1", "N2", "N1", "N2"], {"N1": "female", "N2": "male"}))
+        pairs = json.loads(sent_prompt(fake_api.bodies[1]).split("kết quả:\n")[1].split("\n")[0])
+        assert pairs[-1]["nguoi_noi"] == "N1 (nữ)"
+        assert "nguoi_noi" in pairs[0]
+
+    def test_labels_shorter_than_texts_do_not_crash(self, fake_api):
+        out = GeminiTranslator(keys=["k1"]).translate(
+            ["a", "b"], speakers=smap(["N1"], {"N1": "female"}))
+        assert out == ["VI:a", "VI:b"]
+        assert "nguoi_noi" not in sent_lines(fake_api.bodies[0])[1]

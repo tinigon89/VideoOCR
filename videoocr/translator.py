@@ -20,8 +20,12 @@ import urllib.error
 import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 from .subtitle import join_display_lines
+
+if TYPE_CHECKING:
+    from .speakers import SpeakerMap
 
 API_ROOT = "https://generativelanguage.googleapis.com/v1beta"
 DEFAULT_MODEL = "gemini-2.5-flash"
@@ -77,9 +81,22 @@ Quy tắc bắt buộc:
 - Không thêm lời giải thích, không thêm dấu ngoặc chú thích.
 - Chỉ khi dòng toàn là tiếng kêu, thán từ hay ký hiệu thì trả lại đúng nội dung gốc.
 - Xưng hô phải nhất quán trong suốt cả file.
-{extra}{context}
+{speakers}{extra}{context}
 Dữ liệu vào (JSON):
 {payload}"""
+
+# Người nói do app tự nhận theo giọng. Đặt trước yêu cầu riêng của người dùng
+# để yêu cầu đó đứng sau và được ưu tiên hơn khi hai bên mâu thuẫn.
+SPEAKER_TEMPLATE = """
+Người nói trong phim (app tự nhận theo giọng, có thể sai ở đoạn có nhạc hoặc câu rất ngắn):
+{roster}
+Mỗi dòng có trường "nguoi_noi" cho biết ai nói câu đó. Khi dịch:
+- Đại từ tự xưng phải hợp giới tính người nói: người nói nữ không tự xưng "anh".
+- Người nghe thường là người nói câu ngay trước hoặc ngay sau (khác người nói
+  hiện tại). Gọi người nghe theo giới tính của người đó, đừng mặc định "anh".
+- Dòng không có "nguoi_noi" hoặc ghi "chưa rõ": đoán theo ngữ cảnh.
+- Nếu lời thoại cho thấy rõ nhãn sai thì tin lời thoại.
+"""
 
 # Chèn thêm yêu cầu riêng của người dùng. Đặt cuối phần quy tắc và nói rõ là
 # ưu tiên cao, để model không bỏ qua khi nó mâu thuẫn với thói quen dịch mặc định.
@@ -426,26 +443,46 @@ class SubtitleTranslation:
         self.batch_size = max(1, batch_size)
         self.target_language = target_language
         self.instructions = (instructions or "").strip()
+        self._speakers: SpeakerMap | None = None
 
     # ----- dịch -----------------------------------------------------------
 
+    def _label(self, index: int) -> str | None:
+        speakers = getattr(self, "_speakers", None)
+        return speakers.label_for(index) if speakers is not None else None
+
     def _prompt(self, batch: list[tuple[int, str]],
-                context: list[tuple[str, str]]) -> str:
-        payload = json.dumps(
-            [{"id": index, "text": text} for index, text in batch],
-            ensure_ascii=False,
-        )
+                context: list[tuple[str, str, str | None]]) -> str:
+        lines = []
+        for index, text in batch:
+            line = {"id": index, "text": text}
+            label = self._label(index)
+            if label:
+                line["nguoi_noi"] = label
+            lines.append(line)
+        payload = json.dumps(lines, ensure_ascii=False)
         extra = EXTRA_TEMPLATE.format(instructions=self.instructions) if self.instructions else ""
+        speakers = getattr(self, "_speakers", None)
+        if speakers is not None and any(speakers.label_for(i) for i in range(len(speakers.cues))):
+            roster = "\n".join("- " + row for row in speakers.roster())
+            who = SPEAKER_TEMPLATE.format(roster=roster)
+        else:
+            who = ""
         if context:
-            pairs = json.dumps([{"goc": src, "da_dich": vi} for src, vi in context],
-                               ensure_ascii=False)
-            block = CONTEXT_TEMPLATE.format(pairs=pairs)
+            pairs = []
+            for src, vi, label in context:
+                pair = {"goc": src, "da_dich": vi}
+                if label:
+                    pair["nguoi_noi"] = label
+                pairs.append(pair)
+            block = CONTEXT_TEMPLATE.format(pairs=json.dumps(pairs, ensure_ascii=False))
         else:
             block = ""
-        return PROMPT.format(count=len(batch), payload=payload, extra=extra, context=block)
+        return PROMPT.format(count=len(batch), payload=payload, speakers=who,
+                             extra=extra, context=block)
 
     def _translate_batch(self, batch: list[tuple[int, str]],
-                         context: list[tuple[str, str]],
+                         context: list[tuple[str, str, str | None]],
                          log: Callable[[str, str], None]) -> dict[int, str]:
         raw = self._call(self._prompt(batch, context), log, schema=RESPONSE_SCHEMA)
 
@@ -464,7 +501,7 @@ class SubtitleTranslation:
         return result
 
     def _translate_adaptive(self, batch: list[tuple[int, str]],
-                            context: list[tuple[str, str]],
+                            context: list[tuple[str, str, str | None]],
                             log: Callable[[str, str], None]) -> dict[int, str]:
         """Dịch một lô; bị cắt cụt thì chia đôi rồi gửi lại từng nửa.
 
@@ -487,11 +524,10 @@ class SubtitleTranslation:
             batch[middle:], self._carry(context, batch[:middle], first), log)
         return {**first, **second}
 
-    @staticmethod
-    def _carry(context: list[tuple[str, str]], batch: list[tuple[int, str]],
-               translated: dict[int, str]) -> list[tuple[str, str]]:
-        """Ngữ cảnh cho lô kế tiếp: vài câu cuối vừa dịch xong."""
-        fresh = [(text, translated[index]) for index, text in batch
+    def _carry(self, context: list[tuple[str, str, str | None]], batch: list[tuple[int, str]],
+               translated: dict[int, str]) -> list[tuple[str, str, str | None]]:
+        """Ngữ cảnh cho lô kế tiếp: vài câu cuối vừa dịch xong, kèm người nói."""
+        fresh = [(text, translated[index], self._label(index)) for index, text in batch
                  if translated.get(index)]
         return (context + fresh)[-CONTEXT_LINES:]
 
@@ -501,11 +537,20 @@ class SubtitleTranslation:
         log: Callable[[str, str], None] | None = None,
         on_progress: Callable[[int, int], None] | None = None,
         should_cancel: Callable[[], bool] | None = None,
+        speakers: SpeakerMap | None = None,
     ) -> list[str]:
         """Dịch danh sách câu, trả về danh sách cùng độ dài và cùng thứ tự.
 
         Câu nào AI bỏ sót thì giữ nguyên bản gốc thay vì làm hỏng cả file.
+        ``speakers`` (nếu có) cho biết ai nói từng câu, để AI chọn xưng hô.
         """
+        self._speakers = speakers
+        try:
+            return self._translate_all(texts, log, on_progress, should_cancel)
+        finally:
+            self._speakers = None
+
+    def _translate_all(self, texts, log, on_progress, should_cancel) -> list[str]:
         log = log or (lambda message, level: None)
         # Phụ đề đã bẻ hai dòng; nối lại thành một câu cho model dễ hiểu.
         flat = [join_display_lines(text) for text in texts]
@@ -513,7 +558,7 @@ class SubtitleTranslation:
 
         total = len(flat)
         done = 0
-        context: list[tuple[str, str]] = []
+        context: list[tuple[str, str, str | None]] = []
         for start in range(0, total, self.batch_size):
             if should_cancel is not None and should_cancel():
                 break
