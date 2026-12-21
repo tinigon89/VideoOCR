@@ -29,7 +29,7 @@ from datetime import datetime
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
-from . import pipeline, rounded, theme
+from . import dropping, pipeline, rounded, theme
 from . import ocr as ocr_mod
 from . import separator as separator_mod
 from .region_picker import pick_region
@@ -344,6 +344,9 @@ class App(ttk.Frame):
         self.cells: dict[str, dict[str, tuple[str, str]]] = {}
         self.finished: dict[str, dict[str, bool]] = {"srt": {}, "docx": {}}
         self._dragging: str | None = None
+        # File vừa kéo thả, chờ quét xong thì tích: (khoá, chỉ làm những file này?).
+        self.pending_drop: tuple[list[str], bool] | None = None
+        self.empty_summary = "Chưa chọn thư mục"
 
         self.run_started: float | None = None
         self.started_at = datetime.now()
@@ -355,6 +358,7 @@ class App(ttk.Frame):
         self.keys_hidden = True
 
         self._build()
+        self._setup_drop()
         self._apply_settings()
         self.pack(fill="both", expand=True)
         self._show_page(self.page)
@@ -1058,7 +1062,7 @@ class App(ttk.Frame):
         if not folder:
             self.entries, self.order = [], []
             self._render_tree()
-            self.var_summary.set("Chưa chọn thư mục")
+            self.var_summary.set(self.empty_summary)
             return
 
         self.var_summary.set("Đang quét…")
@@ -1080,6 +1084,7 @@ class App(ttk.Frame):
         self.cells.clear()
         self.finished = {"srt": {}, "docx": {}}
         if isinstance(result, Exception):
+            self.pending_drop = None
             self.entries, self.order = [], []
             self.by_path.clear()
             self._render_tree()
@@ -1098,6 +1103,7 @@ class App(ttk.Frame):
                           if e.kind != "video" and str(e.video) not in seen}
         for entry in result:
             self._state_from_disk(entry)
+        self._apply_drop()
         self._render_tree()
 
     def _state_from_disk(self, entry: Entry) -> None:
@@ -1648,8 +1654,118 @@ class App(ttk.Frame):
         chosen = filedialog.askdirectory(title="Chọn thư mục chứa video",
                                          initialdir=self.var_dir.get() or None)
         if chosen:
+            self.pending_drop = None
             self.var_dir.set(chosen)
             self._start_scan()
+
+    # ----- kéo thả --------------------------------------------------------
+
+    def _setup_drop(self) -> None:
+        """Nhận thư mục, file kéo từ Explorer thả vào bất kỳ chỗ nào trong cửa sổ."""
+        kind = dropping.enable(self.master)
+        if kind is None:
+            return
+        try:
+            # Đăng ký trên khung App (phủ kín cửa sổ): tk.Tk thường không có các
+            # hàm kéo thả, chỉ widget con mới có.
+            self.drop_target_register(kind)
+            self.dnd_bind("<<DropEnter>>", self._drop_action)
+            self.dnd_bind("<<DropPosition>>", self._drop_action)
+            self.dnd_bind("<<Drop>>", self._on_drop)
+        except tk.TclError:
+            return
+        self.empty_summary = "Chưa chọn thư mục. Kéo thả thư mục hoặc video vào đây."
+        if not self.var_dir.get().strip():
+            self.var_summary.set(self.empty_summary)
+
+    def _drop_action(self, _event) -> str:
+        # Đang chạy thì con trỏ hiện dấu cấm ngay từ lúc kéo vào.
+        return "refuse_drop" if self._running() else "copy"
+
+    def _on_drop(self, event) -> str:
+        if self._running():
+            self._log("Đang chạy, chờ xong hoặc bấm Dừng rồi hãy kéo thả.", "warn")
+            return "refuse_drop"
+        paths = [Path(item) for item in self.tk.splitlist(event.data)]
+        # Explorer chờ hàm này trả về mới thả chuột ra: hỏi sau, kẻo treo cả Explorer.
+        self.after(20, lambda: self._handle_drop(paths))
+        return "copy"
+
+    def _handle_drop(self, paths: list[Path]) -> None:
+        if self._running():
+            self._log("Đang chạy, chờ xong hoặc bấm Dừng rồi hãy kéo thả.", "warn")
+            return
+        plan = dropping.plan_drop(paths)
+        if plan.ignored:
+            self._log(f"Bỏ qua {len(plan.ignored)} mục không dùng được: "
+                      f"{dropping.describe(plan.ignored)}.", "warn")
+        if plan.error:
+            messagebox.showwarning("Không dùng được", plan.error, parent=self.master)
+            return
+
+        current = self.var_dir.get().strip()
+        same = bool(current) and dropping.key_of(current) == dropping.key_of(plan.folder)
+        if not plan.files:
+            note = "Đang dùng thư mục này rồi, bấm để quét lại." if same else (
+                "Quét video trong thư mục này"
+                + (" và các thư mục con." if self.var_recursive.get() else "."))
+            if dropping.ask(self.master, "Kéo thả thư mục", "Dùng thư mục này?",
+                            f"{plan.folder}\n{note}", ["Dùng thư mục này"]) is None:
+                return
+            self.pending_drop = None
+            self._use_folder(plan.folder, recursive=False)
+            return
+
+        count = len(plan.files)
+        lines = [dropping.describe(plan.files)]
+        if plan.documents and self.mode != "docx":
+            lines.append("Toàn file .txt/.docx nên chuyển sang chế độ Văn bản.")
+        # Bảng đang hiện sẵn các file này thì cho chọn thêm vào hay chỉ làm chúng.
+        covered = same and (not plan.recursive or self.var_recursive.get())
+        if covered:
+            choice = dropping.ask(self.master, "Kéo thả file", f"Làm {count} file vừa thả?",
+                                  "\n".join(lines),
+                                  ["Thêm vào các file đang tích", f"Chỉ làm {count} file này"])
+            if choice is None:
+                return
+            only = choice == 1
+        else:
+            where = str(plan.folder) + (" (cả thư mục con)" if plan.recursive else "")
+            if dropping.ask(self.master, "Kéo thả file",
+                            f"Mở thư mục này và chỉ làm {count} file vừa thả?",
+                            "\n".join([where] + lines), [f"Mở và làm {count} file này"]) is None:
+                return
+            only = True
+
+        if plan.documents and self.mode != "docx":
+            self._navigate("docx")
+        self.pending_drop = ([dropping.key_of(f) for f in plan.files], only)
+        self._use_folder(plan.folder, recursive=plan.recursive)
+
+    def _use_folder(self, folder: Path, recursive: bool) -> None:
+        self.var_dir.set(str(folder))
+        if recursive:
+            self.var_recursive.set(True)
+        if self.page not in COLUMNS:
+            self._show_page(self.mode)
+        self._start_scan()
+
+    def _apply_drop(self) -> None:
+        """Quét xong thì tích đúng những file vừa thả."""
+        if self.pending_drop is None:
+            return
+        keys, only = self.pending_drop
+        self.pending_drop = None
+        lookup = {dropping.key_of(key): key for key in self.order}
+        found = [lookup[key] for key in keys if key in lookup]
+        missing = len(keys) - len(found)
+        if missing:
+            self._log(f"{missing} file vừa thả không có trong bảng: bản “(dàn trang)”, "
+                      f"hoặc .docx đã có .txt đi kèm.", "warn")
+        self.order, self.unpicked = dropping.pick(self.order, self.unpicked, found, only)
+        if found:
+            self._log(f"Đã tích {len(found)} file vừa thả"
+                      + (", bỏ tích các file khác." if only else "."))
 
     def _pick_model_dir(self) -> None:
         chosen = filedialog.askdirectory(

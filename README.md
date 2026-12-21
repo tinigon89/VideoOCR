@@ -112,6 +112,28 @@ App làm **đúng thứ tự đang hiện trong bảng**, từ trên xuống. K�
 nút **↑ Lên / ↓ Xuống**, để đưa video cần gấp lên đầu. Nút **Sắp lại theo tên**
 trả về thứ tự mặc định. Gộp video cũng chỉ nối những video đang được tích.
 
+### Kéo thả thư mục hoặc file vào cửa sổ
+
+Kéo từ Explorer thả vào chỗ nào trong cửa sổ cũng được.
+
+- **Thư mục**: app hỏi *Dùng thư mục này?*, đồng ý thì quét như khi bấm **Chọn…**.
+- **Video, .txt, .docx**: app mở thư mục chứa chúng, chỉ tích những file vừa thả và
+  đưa chúng lên đầu bảng (giữ thứ tự của bảng, vì Explorer thả file theo thứ tự lộn
+  xộn). Nếu thư mục đó đang mở sẵn thì app hỏi thêm: **Thêm vào các file đang tích**
+  hay **Chỉ làm N file này**.
+- Toàn file .txt/.docx thì app chuyển sang chế độ Văn bản. Thả bản chép lời `.txt`,
+  phụ đề `.srt`/`.stt` của một video thì app tích video đó.
+- File ở nhiều thư mục con của cùng một thư mục: app mở thư mục cha và bật *Cả thư
+  mục con*. File rải rác ở nhiều ổ, nhiều nơi không chung thư mục thì app báo không
+  dùng được.
+- File không phải video hay văn bản (ảnh, nhạc…) bị bỏ qua, có ghi vào nhật ký.
+
+Đang chạy (nhận dạng, đọc chữ, dịch, biên tập, gộp video) thì app không nhận kéo
+thả: con trỏ hiện dấu cấm. Chờ xong hoặc bấm **Dừng** trước.
+
+Kéo thả cần thư viện `tkinterdnd2`. Máy đã cài từ trước thì chạy lại `setup.bat` một
+lần; thiếu thư viện thì app vẫn chạy, chỉ không kéo thả được.
+
 ### Mở file kết quả
 
 Chọn một dòng rồi bấm **Mở file** để mở kết quả của dòng đó (`.srt` ở chế độ Phụ
@@ -598,6 +620,7 @@ videoocr/
   separator.py    Tách giọng khỏi nhạc nền (audio-separator, tuỳ chọn)
   ocr.py          Đọc phụ đề in trên hình bằng RapidOCR (CPU hoặc GPU), gộp khung thành câu
   region_picker.py Hộp thoại khoanh vùng phụ đề trên khung hình
+  dropping.py     Kéo thả thư mục, file từ Explorer vào cửa sổ
   subtitle.py     Cắt dòng (riêng cho CJK và Latin), dựng nội dung SRT
   cleaner.py      Lọc câu rác và khối lặp
   chinese.py      Chuyển giản thể <-> phồn thể bằng OpenCC
