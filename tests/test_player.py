@@ -195,5 +195,31 @@ def test_real_player_loads_and_seeks(window, tmp_path):
     assert pane.position() == pytest.approx(4.0, abs=0.2)
     subs = [t for t in pane.player.track_list if t.get("type") == "sub"]
     assert len(subs) == 1
+    pane.set_volume(30, True)
+    assert pane.player.volume == 30 and pane.player.mute is True
     pane.destroy()
     assert pane.player is None
+
+
+def test_volume_and_mute_without_player(window):
+    root, fonts = window
+    changes = []
+    pane = player.VideoPane(root, fonts, volume=50, muted=False,
+                            on_volume=lambda v, m: changes.append((v, m)))
+    pane.pack()
+    pane.toggle_mute()
+    assert pane.muted and changes[-1] == (50, True)
+    pane._on_volume_drag("70.4")          # kéo lên thì bỏ tắt tiếng
+    assert (pane.volume, pane.muted) == (70, False) and changes[-1] == (70, False)
+
+    class Wheel:
+        delta = -120
+
+    for _ in range(20):
+        pane._on_wheel(Wheel())
+    assert pane.volume == 0               # không xuống dưới 0
+    pane.set_volume(130)
+    assert pane.volume == 100             # không quá 100
+    count = len(changes)
+    pane.set_volume(40, True)             # đặt từ ngoài vào thì không báo ngược ra
+    assert len(changes) == count and pane.var_volume.get() == 40 and pane.muted

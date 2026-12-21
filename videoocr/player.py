@@ -21,7 +21,7 @@ from importlib.util import find_spec
 from pathlib import Path
 from tkinter import ttk
 
-from . import theme
+from . import rounded, theme
 from .audio import _BUNDLED_BIN
 
 DLL_NAME = "libmpv-2.dll"
@@ -133,10 +133,13 @@ class VideoPane(ttk.Frame):
     """
 
     def __init__(self, master, fonts: dict, *, fill: bool = False, max_height: int = 230,
-                 sub_scale: float = 1.0, on_time=None, on_expand=None) -> None:
+                 sub_scale: float = 1.0, on_time=None, on_expand=None,
+                 volume: int = 80, muted: bool = False, on_volume=None) -> None:
         super().__init__(master, style="OnCard.TFrame")
         self.fill, self.max_height, self.sub_scale = fill, max_height, sub_scale
         self.on_time = on_time
+        self.on_volume = on_volume          # on_volume(âm lượng, tắt tiếng) khi người dùng đổi
+        self.volume, self.muted = max(0, min(100, int(volume))), bool(muted)
         self.player = None
         self.video: Path | None = None
         self.sub: Path | None = None
@@ -162,24 +165,40 @@ class VideoPane(ttk.Frame):
         self.btn_install = ttk.Button(self.notice, text="Tải trình phát (30 MB)",
                                       style="CardRounded.TButton", command=self._install)
 
-        bar = ttk.Frame(self, style="OnCard.TFrame")
-        bar.grid(row=1, column=0, sticky="ew", pady=(6, 0))
-        bar.columnconfigure(1, weight=1)
-        self.btn_play = ttk.Button(bar, text="▶", width=3, style="Quiet.TButton",
-                                   command=self.toggle)
-        self.btn_play.grid(row=0, column=0)
+        # Hàng trên: thanh tua và giờ. Hàng dưới: các nút. Cột phải hẹp, dồn một hàng
+        # thì tràn.
+        seek_row = ttk.Frame(self, style="OnCard.TFrame")
+        seek_row.grid(row=1, column=0, sticky="ew", pady=(6, 0))
+        seek_row.columnconfigure(0, weight=1)
         self.var_seek = tk.DoubleVar(value=0.0)
-        self.seek_bar = ttk.Scale(bar, from_=0, to=1000, variable=self.var_seek,
+        self.seek_bar = ttk.Scale(seek_row, from_=0, to=1000, variable=self.var_seek,
                                   orient="horizontal", style="Seek.Horizontal.TScale")
-        self.seek_bar.grid(row=0, column=1, sticky="ew", padx=(4, 6))
+        self.seek_bar.grid(row=0, column=0, sticky="ew")
         self.seek_bar.bind("<ButtonPress-1>", self._drag_start)
         self.seek_bar.bind("<ButtonRelease-1>", self._drag_end)
         self.var_time = tk.StringVar(value="00:00")
-        ttk.Label(bar, textvariable=self.var_time, style="CardHint.TLabel").grid(
-            row=0, column=2)
+        ttk.Label(seek_row, textvariable=self.var_time, style="CardHint.TLabel").grid(
+            row=0, column=1, padx=(8, 0))
+
+        bar = ttk.Frame(self, style="OnCard.TFrame")
+        bar.grid(row=2, column=0, sticky="ew", pady=(2, 0))
+        bar.columnconfigure(3, weight=1)
+        self.btn_play = ttk.Button(bar, text="▶", width=3, style="Quiet.TButton",
+                                   command=self.toggle)
+        self.btn_play.grid(row=0, column=0)
+        self.btn_mute = ttk.Button(bar, style="Quiet.TButton", command=self.toggle_mute)
+        self.btn_mute.grid(row=0, column=1, padx=(2, 0))
+        self.var_volume = tk.DoubleVar(value=self.volume)
+        self.volume_bar = ttk.Scale(bar, from_=0, to=100, variable=self.var_volume,
+                                    orient="horizontal", length=72,
+                                    style="Seek.Horizontal.TScale", command=self._on_volume_drag)
+        self.volume_bar.grid(row=0, column=2, padx=(0, 2))
+        for widget in (self.btn_mute, self.volume_bar):
+            widget.bind("<MouseWheel>", self._on_wheel)
         if on_expand is not None:
             ttk.Button(bar, text="Mở to", width=6, style="Quiet.TButton",
-                       command=on_expand).grid(row=0, column=3, padx=(4, 0))
+                       command=on_expand).grid(row=0, column=4)
+        self._mute_look()
 
     # ----- mpv ------------------------------------------------------------
 
@@ -202,6 +221,7 @@ class VideoPane(ttk.Frame):
             self._notice(f"Không mở được trình phát: {exc}", install=False)
             return False
         self.notice.place_forget()
+        self._apply_volume()
         self._tick()
         return True
 
@@ -286,6 +306,49 @@ class VideoPane(ttk.Frame):
             self.player.pause = not self.player.pause
         except Exception:
             pass
+
+    # ----- âm lượng -------------------------------------------------------
+
+    def set_volume(self, volume: float | None = None, muted: bool | None = None,
+                   notify: bool = False) -> None:
+        if volume is not None:
+            self.volume = max(0, min(100, int(round(volume))))
+            self.var_volume.set(self.volume)
+        if muted is not None:
+            self.muted = bool(muted)
+        self._apply_volume()
+        self._mute_look()
+        if notify and self.on_volume is not None:
+            self.on_volume(self.volume, self.muted)
+
+    def toggle_mute(self) -> None:
+        self.set_volume(muted=not self.muted, notify=True)
+
+    def _on_volume_drag(self, value) -> None:
+        volume = int(round(float(value)))
+        if volume == self.volume and not self.muted:
+            return
+        # Kéo âm lượng lên là muốn nghe: bỏ tắt tiếng luôn.
+        self.set_volume(volume, muted=False if volume > 0 else None, notify=True)
+
+    def _on_wheel(self, event) -> str:
+        step = 5 if event.delta > 0 else -5
+        self.set_volume(self.volume + step, muted=False if step > 0 else None, notify=True)
+        return "break"
+
+    def _apply_volume(self) -> None:
+        if self.player is None:
+            return
+        try:
+            self.player.volume = self.volume
+            self.player.mute = self.muted
+        except Exception:
+            pass
+
+    def _mute_look(self) -> None:
+        silent = self.muted or self.volume == 0
+        self._speaker = rounded.speaker_image(16, theme.ACCENT, theme.PANEL, silent)
+        self.btn_mute.configure(image=self._speaker)
 
     def pause(self) -> None:
         if self.player is not None:

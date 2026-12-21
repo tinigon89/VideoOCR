@@ -128,7 +128,8 @@ class Viewer(ttk.Frame):
     """Thanh chuyển cách xem, video, và danh sách câu chỉ đọc."""
 
     def __init__(self, master, fonts: dict, *, wide: bool = False, title: str = "Xem trước",
-                 chosen: dict | None = None, on_expand=None) -> None:
+                 chosen: dict | None = None, on_expand=None, volume: int = 80,
+                 muted: bool = False, on_volume=None) -> None:
         super().__init__(master, style="OnCard.TFrame")
         self.wide = wide
         self.entry: Entry | None = None
@@ -152,7 +153,8 @@ class Viewer(ttk.Frame):
             side.columnconfigure(0, weight=1)
             side.rowconfigure(3, weight=1)
             self.pane = VideoPane(self, fonts, fill=True, sub_scale=1.0,
-                                  on_time=self._on_time)
+                                  on_time=self._on_time, volume=volume, muted=muted,
+                                  on_volume=on_volume)
             self.pane.grid(row=0, column=0, sticky="nsew")
             host = side
         else:
@@ -160,7 +162,8 @@ class Viewer(ttk.Frame):
             self.rowconfigure(4, weight=1)
             host = self
             self.pane = VideoPane(self, fonts, fill=False, max_height=230, sub_scale=1.6,
-                                  on_time=self._on_time, on_expand=on_expand)
+                                  on_time=self._on_time, on_expand=on_expand,
+                                  volume=volume, muted=muted, on_volume=on_volume)
 
         head = ttk.Frame(host, style="OnCard.TFrame")
         head.grid(row=0, column=0, sticky="ew")
@@ -214,6 +217,9 @@ class Viewer(ttk.Frame):
     def _readonly(self, event) -> str | None:
         if event.keysym == "space":
             self.pane.toggle()          # phím cách: phát / dừng, như mọi trình phát
+            return "break"
+        if event.keysym.lower() == "m" and not event.state & 0x4:
+            self.pane.toggle_mute()     # m: tắt / bật tiếng
             return "break"
         ctrl = event.state & 0x4
         if ctrl and event.keysym.lower() in ("c", "a"):
@@ -411,11 +417,26 @@ class Viewer(ttk.Frame):
 class Preview(Viewer):
     """Khung ở cột phải, có nút Mở to sang cửa sổ riêng co giãn được."""
 
-    def __init__(self, master, fonts: dict) -> None:
+    def __init__(self, master, fonts: dict, volume: int = 80, muted: bool = False) -> None:
         self.fonts = fonts
         self.big: Viewer | None = None
         self.big_window: tk.Toplevel | None = None
-        super().__init__(master, fonts, wide=False, on_expand=self.expand)
+        # Âm lượng dùng chung cho khung nhỏ và cửa sổ Mở to; app lưu vào cấu hình.
+        self.volume, self.muted = volume, muted
+        super().__init__(master, fonts, wide=False, on_expand=self.expand,
+                         volume=volume, muted=muted, on_volume=self._volume_changed)
+
+    def set_volume(self, volume: int, muted: bool) -> None:
+        self.volume, self.muted = volume, muted
+        self.pane.set_volume(volume, muted)
+        if self.big is not None:
+            self.big.pane.set_volume(volume, muted)
+
+    def _volume_changed(self, volume: int, muted: bool) -> None:
+        self.volume, self.muted = volume, muted
+        for viewer in (self, self.big):
+            if viewer is not None and (viewer.pane.volume, viewer.pane.muted) != (volume, muted):
+                viewer.pane.set_volume(volume, muted)
 
     def busy(self) -> bool:
         return super().busy() or (self.big is not None and self.big.busy())
@@ -457,13 +478,17 @@ class Preview(Viewer):
         window.minsize(720, 420)
         card = ttk.Frame(window, style="Card.TFrame", padding=(16, 14, 16, 16))
         card.pack(fill="both", expand=True, padx=12, pady=12)
-        self.big = Viewer(card, self.fonts, wide=True, title="", chosen=self.chosen)
+        self.big = Viewer(card, self.fonts, wide=True, title="", chosen=self.chosen,
+                          volume=self.volume, muted=self.muted,
+                          on_volume=self._volume_changed)
         self.big.pack(fill="both", expand=True)
         self.big_window = window
         window.protocol("WM_DELETE_WINDOW", self.collapse)
         window.bind("<Escape>", lambda _e: self.collapse())
         window.bind("<space>", lambda e: None if e.widget is self.big.text
                     else self.big.pane.toggle())
+        window.bind("<KeyPress-m>", lambda e: None if e.widget is self.big.text
+                    else self.big.pane.toggle_mute())
         window.update_idletasks()
         self.big.show(self.entry, self.mode, self.hint, start=at, play=was_playing)
 

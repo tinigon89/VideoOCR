@@ -279,6 +279,7 @@ def forget_images() -> None:
     dựng một cửa sổ Tk mới mà dùng lại ảnh cũ là Tk báo ảnh không tồn tại.
     Phần hình học thuần số thì vẫn giữ để khỏi tính lại."""
     _RING_CACHE.clear()
+    _SPEAKER_CACHE.clear()
     _KEEP.clear()
 RING_SAMPLES = 3
 
@@ -450,4 +451,66 @@ def pick_image(checked: bool, dot_colour: str, size: int = 14, dot: int = 9,
     dot_img = dot_image(dot, dot_colour, box=box)
     image.tk.call(str(image), "copy", str(dot_img), "-to", box + gap, 0)
     _KEEP.append(image)
+    return image
+
+
+_SPEAKER_CACHE: dict[tuple, tk.PhotoImage] = {}
+
+
+def _segment_distance(px: float, py: float, ax: float, ay: float,
+                      bx: float, by: float) -> float:
+    dx, dy = bx - ax, by - ay
+    t = max(0.0, min(1.0, ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy)))
+    return math.hypot(px - (ax + t * dx), py - (ay + t * dy))
+
+
+def _speaker_hit(x: float, y: float, muted: bool) -> bool:
+    """Điểm (x, y) trong khung 0..1 có nằm trên hình cái loa không."""
+    if 0.10 <= x <= 0.32 and 0.37 <= y <= 0.63:          # thân loa
+        return True
+    if 0.32 <= x <= 0.56:                                # phễu loa loe ra
+        spread = 0.13 + (x - 0.32) / 0.24 * 0.22
+        if abs(y - 0.5) <= spread:
+            return True
+    if muted:                                            # dấu gạch chéo
+        return min(_segment_distance(x, y, 0.66, 0.36, 0.92, 0.64),
+                   _segment_distance(x, y, 0.66, 0.64, 0.92, 0.36)) <= 0.045
+    if x > 0.58:                                         # hai vòng sóng âm
+        angle = abs(math.atan2(y - 0.5, x - 0.52))
+        radius = math.hypot(x - 0.52, y - 0.5)
+        if angle <= math.radians(48):
+            return abs(radius - 0.17) <= 0.04 or abs(radius - 0.33) <= 0.04
+    return False
+
+
+def speaker_image(size: int, color: str, background: str, muted: bool) -> tk.PhotoImage:
+    """Biểu tượng loa (hoặc loa bị gạch khi tắt tiếng), khử răng cưa.
+
+    Tk 8.6 không hiện được emoji 🔊 (nằm ngoài BMP), nên tự vẽ.
+    """
+    key = (size, color, background, muted)
+    if key in _SPEAKER_CACHE:
+        return _SPEAKER_CACHE[key]
+    fg, bg = _hex(color), _hex(background)
+    samples = 4
+    rows = []
+    for row in range(size):
+        line = []
+        for col in range(size):
+            hits = sum(_speaker_hit((col + (i + 0.5) / samples) / size,
+                                    (row + (j + 0.5) / samples) / size, muted)
+                       for i in range(samples) for j in range(samples))
+            r, g, b = _blend(bg, fg, hits / samples ** 2)
+            line.append(f"#{r:02x}{g:02x}{b:02x}")
+        rows.append("{" + " ".join(line) + "}")
+    image = tk.PhotoImage(width=size, height=size)
+    image.put(" ".join(rows))
+    # Chỗ trống để trong suốt: rê chuột thì nền nút đổi màu, đừng lộ ô vuông.
+    for row in range(size):
+        for col in range(size):
+            if not any(_speaker_hit((col + (i + 0.5) / samples) / size,
+                                    (row + (j + 0.5) / samples) / size, muted)
+                       for i in range(samples) for j in range(samples)):
+                image.transparency_set(col, row, True)
+    _SPEAKER_CACHE[key] = image
     return image

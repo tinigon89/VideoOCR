@@ -1574,6 +1574,7 @@ class App(ttk.Frame):
         self.var_gap_fill.set(s.vad_gap_fill)
         self.var_separate.set(s.vocal_separation)
         self.var_ai_after.set(s.ai_after_all)
+        self.preview.set_volume(max(0, min(100, int(s.preview_volume))), bool(s.preview_muted))
         self.var_source.set(next((label for label, code in SOURCES
                                   if code == s.subtitle_source), SOURCES[0][0]))
         self.ocr_region = ocr_mod.Region.from_list(s.ocr_region)
@@ -1628,6 +1629,7 @@ class App(ttk.Frame):
         s.vad_gap_fill = self.var_gap_fill.get()
         s.vocal_separation = self.var_separate.get()
         s.ai_after_all = self.var_ai_after.get()
+        s.preview_volume, s.preview_muted = self.preview.volume, self.preview.muted
         s.subtitle_source = self._source()
         s.ocr_region = self.ocr_region.to_list()
         s.filter_hallucinations = self.var_filter.get()

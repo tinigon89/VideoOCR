@@ -75,6 +75,9 @@ hình và danh sách câu bên dưới, để soát mà không phải mở file.
 dòng nào thì nó hiện file vừa xong (trừ khi bạn đang phát một video khác).
 
 - **Phát / dừng** bằng nút ▶ hoặc phím cách. Kéo thanh tua để nhảy tới đoạn bất kỳ.
+- **Âm lượng**: kéo thanh cạnh biểu tượng loa, hoặc lăn chuột trên đó. Bấm biểu tượng
+  loa (hoặc phím `m`) để tắt / bật tiếng. App nhớ mức âm lượng cho lần mở sau,
+  khung nhỏ và cửa sổ Mở to dùng chung một mức.
 - **Bấm vào một câu** trong danh sách thì video tua tới câu đó. Câu đang nói được tô
   sáng và danh sách tự cuộn theo.
 - **Mở to** mở cửa sổ riêng co giãn được: video lớn bên trái, danh sách câu bên phải,

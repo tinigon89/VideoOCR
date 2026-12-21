@@ -236,3 +236,27 @@ def test_expand_window_follows_selection(app):
     assert pv.big.entry.video.name == "b.mp4"
     pv.collapse()
     assert pv.big is None and not pv.suspended
+
+
+def test_volume_shared_with_expand_window_and_saved(app):
+    app.tree.selection_set(key(app, "a.mp4"))
+    app._preview_selected()
+    pv = app.preview
+    pv.pane._on_volume_drag("30")
+    pv.expand()
+    assert (pv.big.pane.volume, pv.big.pane.muted) == (30, False)
+    pv.big.pane.toggle_mute()
+    assert pv.pane.muted and pv.muted
+    pv.collapse()
+    settings = app._collect_settings()
+    assert (settings.preview_volume, settings.preview_muted) == (30, True)
+
+
+def test_m_key_toggles_mute(app):
+    pv = app.preview
+
+    class Key:
+        keysym, state = "m", 0
+
+    assert pv._readonly(Key()) == "break"
+    assert pv.pane.muted
