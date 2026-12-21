@@ -21,6 +21,7 @@ from pathlib import Path
 from tkinter import ttk
 
 from . import theme
+from .speakers import preview_labels
 from .player import VideoPane, clock
 from .scanner import Entry, has_subtitle
 from .subtitle import Cue, parse_srt, render_srt
@@ -83,13 +84,21 @@ def pair(original: list[Cue], translated: list[Cue]) -> list[tuple[Cue, Cue | No
 
 
 def cue_rows(original: list[Cue] | None, translated: list[Cue] | None,
-             view: str) -> list[tuple[str, str, str]]:
-    """Các dòng hiển thị: (mốc giờ, chữ chính, chữ phụ in nhạt phía trên)."""
+             view: str, labels: list[str | None] | None = None) -> list[tuple[str, str, str]]:
+    """Các dòng hiển thị: (mốc giờ, chữ chính, chữ phụ in nhạt phía trên).
+
+    ``labels`` (nếu có) là nhãn người nói của từng dòng, ghép sau mốc giờ.
+    """
     if view == "both" and original is not None and translated is not None:
-        return [(clock(o.start), t.text if t else "(chưa có câu dịch)", o.text)
+        rows = [(clock(o.start), t.text if t else "(chưa có câu dịch)", o.text)
                 for o, t in pair(original, translated)]
-    cues = original if view == "original" else translated
-    return [(clock(cue.start), cue.text, "") for cue in cues or []]
+    else:
+        cues = original if view == "original" else translated
+        rows = [(clock(cue.start), cue.text, "") for cue in cues or []]
+    if labels:
+        rows = [(f"{when} · {labels[i]}" if i < len(labels) and labels[i] else when, main, sub)
+                for i, (when, main, sub) in enumerate(rows)]
+    return rows
 
 
 def combined_cues(original: list[Cue], translated: list[Cue]) -> list[Cue]:
@@ -344,9 +353,10 @@ class Viewer(ttk.Frame):
             original = read_cues(entry.stt) if view.key in ("both", "original") else None
             translated = read_cues(entry.srt) if view.key in ("both", "translated",
                                                                "srt") else None
-            rows = cue_rows(original, translated,
-                            "translated" if view.key == "srt" else view.key)
             timeline = original if original is not None else translated or []
+            rows = cue_rows(original, translated,
+                            "translated" if view.key == "srt" else view.key,
+                            preview_labels(entry.video, timeline))
             for index, (when, main, sub_text) in enumerate(rows):
                 tag = f"c{index}"
                 self.text.insert("end", when + "\n", ("time", tag))

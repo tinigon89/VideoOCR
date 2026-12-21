@@ -82,6 +82,14 @@ class TestRows:
         rows = cue_rows(cues(1, 2), cues(1), "both")
         assert rows[1] == ("00:02", "(chưa có câu dịch)", "c2")
 
+    def test_labels_join_the_clock(self):
+        rows = cue_rows([Cue(1, 2, "a"), Cue(3, 4, "b")], None, "original", ["N1 nữ", None])
+        assert rows[0][0].endswith("· N1 nữ") and "·" not in rows[1][0]
+
+    def test_labels_in_both_view(self):
+        rows = cue_rows([Cue(1, 2, "a")], [Cue(1, 2, "x")], "both", ["N2 nam"])
+        assert rows[0][0] == "00:01 · N2 nam"
+
     def test_single_views(self):
         assert cue_rows(cues(1), None, "original") == [("00:01", "c1", "")]
         assert cue_rows(None, cues(2), "translated") == [("00:02", "c2", "")]
@@ -260,3 +268,22 @@ def test_m_key_toggles_mute(app):
 
     assert pv._readonly(Key()) == "break"
     assert pv.pane.muted
+
+
+def test_render_shows_speaker_labels_from_file(app, folder):
+    from videoocr import speakers
+    smap = speakers.SpeakerMap({"N1": speakers.Speaker("female", 230, 2.0)}, ["N1", None])
+    speakers.save_file(folder / "a.speakers.json", smap,
+                       [Cue(1.2, 3.4, "x"), Cue(3.6, 6.0, "y")])
+    app.tree.selection_set(key(app, "a.mp4"))
+    app._preview_selected()
+    shown = text_of(app)
+    assert "00:01 · N1 nữ" in shown and "00:03 ·" not in shown
+    app.preview._choose("translated")
+    assert "00:01 · N1 nữ" in text_of(app)
+
+
+def test_render_without_speaker_file_has_no_labels(app):
+    app.tree.selection_set(key(app, "a.mp4"))
+    app._preview_selected()
+    assert "·" not in text_of(app)
