@@ -1,6 +1,7 @@
 """Kiểm tra luồng điều phối bằng transcriber giả - không cần GPU, không cần ffmpeg."""
 
 import io
+import json
 import threading
 
 import pytest
@@ -307,9 +308,14 @@ class FakeTranslator:
         self.model = "gemini-gia"
         self.pool = ["k1"]
         self.seen: list[list[str]] = []
+        self.speakers_seen = []
+        self.diarizer_loaded = []
 
-    def translate(self, texts, log=None, on_progress=None, should_cancel=None):
+    def translate(self, texts, log=None, on_progress=None, should_cancel=None, speakers=None):
         self.seen.append(list(texts))
+        self.speakers_seen.append(speakers)
+        if FakeDiarizer.instances:
+            self.diarizer_loaded.append(FakeDiarizer.instances[-1].loaded)
         return [f"VI:{t}" for t in texts]
 
     def key_report(self):
@@ -1031,3 +1037,202 @@ class TestAiAfterAll:
         monkeypatch.setattr(pipeline, "_make_document", edit)
         pipeline.run_documents(doc_settings(folder))
         assert timeline == ["nghe", "biên tập", "nghe", "biên tập", "trả"]
+
+class FakeDiarizer:
+    """Đóng thế speakers.Diarizer: mọi câu do một người nữ (N1) nói."""
+
+    instances = []
+    fail = False
+
+    def __init__(self, model_dir, log=None):
+        self.model_dir = model_dir
+        self.device = "cuda"
+        self.loaded = False
+        self.detected = []
+        FakeDiarizer.instances.append(self)
+
+    def load(self):
+        self.loaded = True
+
+    def detect(self, wav, cues):
+        from videoocr.speakers import Speaker, SpeakerMap
+        if FakeDiarizer.fail:
+            raise pipeline.speakers_mod.SpeakerError("Hết VRAM khi tách người nói.")
+        self.detected.append(wav)
+        return SpeakerMap({"N1": Speaker("female", 220, 1.8)}, ["N1"] * len(cues))
+
+    def unload(self):
+        self.loaded = False
+
+
+@pytest.fixture
+def diar(stub_environment, monkeypatch):
+    FakeDiarizer.instances = []
+    FakeDiarizer.fail = False
+    monkeypatch.setattr(pipeline.speakers_mod, "available", lambda: True)
+    monkeypatch.setattr(pipeline.speakers_mod, "Diarizer", FakeDiarizer)
+    return FakeDiarizer
+
+
+def srt_blocks(path):
+    from videoocr.subtitle import parse_srt
+    return parse_srt(path.read_text(encoding="utf-8-sig"))
+
+
+class TestSpeakers:
+    def test_defaults_on(self):
+        assert Settings().speaker_detection is True and Settings().speaker_export is True
+
+    def test_file_kept_next_to_srt_after_translation(self, diar, stub_translator, folder):
+        pipeline.run(translating_settings(folder))
+        side = folder / "phim1.speakers.json"
+        assert side.exists() and not (folder / "phim1.stt").exists()
+        data = json.loads(side.read_text(encoding="utf-8"))
+        blocks = srt_blocks(folder / "phim1.srt")
+        assert len(data["cues"]) == len(blocks)
+        assert [(c["start"], c["end"]) for c in data["cues"]] == \
+            [(round(b.start, 2), round(b.end, 2)) for b in blocks]
+        assert all(s["gender"] in ("male", "female", "unknown") for s in data["speakers"].values())
+
+    def test_translator_gets_speakers(self, diar, stub_translator, folder):
+        pipeline.run(translating_settings(folder))
+        seen = stub_translator["instance"].speakers_seen
+        assert len(seen) == 2 and seen[0].cues[0] == "N1"
+
+    def test_log_line_per_video(self, diar, stub_translator, folder):
+        events = []
+        pipeline.run(translating_settings(folder), events.append)
+        lines = [e.message for e in events if e.message.startswith("Người nói:")]
+        assert len(lines) == 2 and "1 người (N1 nữ)" in lines[0]
+
+    def test_export_off_removes_file_with_stt(self, diar, stub_translator, folder):
+        pipeline.run(translating_settings(folder, speaker_export=False))
+        assert (folder / "phim1.srt").exists()
+        assert not (folder / "phim1.speakers.json").exists()
+        assert stub_translator["instance"].speakers_seen[0] is not None
+
+    def test_export_off_keep_stt_keeps_file(self, diar, stub_translator, folder):
+        pipeline.run(translating_settings(folder, speaker_export=False, keep_stt=True))
+        assert (folder / "phim1.stt").exists() and (folder / "phim1.speakers.json").exists()
+
+    def test_no_translation_with_export_still_detects(self, diar, folder):
+        pipeline.run(make_settings(folder))
+        assert len(FakeDiarizer.instances[0].detected) == 2
+        assert (folder / "phim1.srt").exists() and (folder / "phim1.speakers.json").exists()
+        assert not (folder / "phim1.stt").exists()
+
+    def test_no_translation_no_export_skips(self, diar, folder):
+        pipeline.run(make_settings(folder, speaker_export=False))
+        assert FakeDiarizer.instances == []
+
+    def test_detection_off_skips(self, diar, stub_translator, folder):
+        pipeline.run(translating_settings(folder, speaker_detection=False))
+        assert FakeDiarizer.instances == []
+        assert stub_translator["instance"].speakers_seen == [None, None]
+
+    def test_stale_file_removed_when_detection_off(self, diar, stub_translator, folder):
+        (folder / "phim1.speakers.json").write_text('{"version": 1}', encoding="utf-8")
+        (folder / "phim1.srt").write_text("1\n00:00:00,000 --> 00:00:01,000\ncũ\n",
+                                          encoding="utf-8")
+        pipeline.run(translating_settings(folder, speaker_detection=False, overwrite=True))
+        assert not (folder / "phim1.speakers.json").exists()
+
+    def test_skipped_video_file_untouched(self, diar, stub_translator, folder):
+        (folder / "phim1.srt").write_text("1\n00:00:00,000 --> 00:00:01,000\ncũ\n",
+                                          encoding="utf-8")
+        (folder / "phim1.speakers.json").write_text('{"giu": 1}', encoding="utf-8")
+        pipeline.run(translating_settings(folder))
+        assert (folder / "phim1.speakers.json").read_text(encoding="utf-8") == '{"giu": 1}'
+
+    def test_detection_error_does_not_fail_video(self, diar, stub_translator, folder):
+        FakeDiarizer.fail = True
+        (folder / "phim1.speakers.json").write_text('{"version": 1}', encoding="utf-8")
+        events = []
+        summary = pipeline.run(translating_settings(folder, overwrite=True), events.append)
+        assert len(summary.done) == 2 and not summary.failed
+        assert any(e.level == "warn" and "Hết VRAM" in e.message for e in events)
+        assert not (folder / "phim1.speakers.json").exists()
+        assert "VI:" in (folder / "phim1.srt").read_text(encoding="utf-8-sig")
+        assert stub_translator["instance"].speakers_seen == [None, None]
+
+    def test_missing_library_logs_once(self, diar, stub_translator, folder, monkeypatch):
+        monkeypatch.setattr(pipeline.speakers_mod, "available", lambda: False)
+        events = []
+        summary = pipeline.run(translating_settings(folder), events.append)
+        assert len(summary.done) == 2
+        assert len([e for e in events if "nhận người nói" in e.message
+                    and "setup_gpu.bat" in e.message]) == 1
+        assert FakeDiarizer.instances == []
+
+    def test_load_failure_warns_and_continues(self, diar, stub_translator, folder, monkeypatch):
+        def broken(self):
+            raise pipeline.speakers_mod.SpeakerError("Không tải được model")
+
+        monkeypatch.setattr(FakeDiarizer, "load", broken)
+        events = []
+        summary = pipeline.run(translating_settings(folder), events.append)
+        assert len(summary.done) == 2
+        assert any(e.level == "warn" and "Không tải được model" in e.message for e in events)
+        assert not (folder / "phim1.speakers.json").exists()
+
+    def test_cpu_device_is_mentioned(self, diar, stub_translator, folder, monkeypatch):
+        monkeypatch.setattr(FakeDiarizer, "load",
+                            lambda self: setattr(self, "device", "cpu") or setattr(self, "loaded", True))
+        events = []
+        pipeline.run(translating_settings(folder), events.append)
+        assert any("pyannote (cpu)" in e.message and "chậm hơn" in e.message for e in events)
+
+    def test_whisper_wav_is_used_and_removed(self, diar, stub_translator, folder):
+        pipeline.run(translating_settings(folder))
+        wavs = FakeDiarizer.instances[0].detected
+        assert len(wavs) == 2 and all(w.suffix == ".wav" for w in wavs)
+        assert not any(w.exists() for w in wavs)
+
+    def test_ocr_mode_extracts_audio_for_speakers(self, diar, stub_translator, folder, monkeypatch):
+        FakeReader.made = []
+        monkeypatch.setattr(pipeline.ocr_mod, "available", lambda: True)
+        monkeypatch.setattr(pipeline.ocr_mod, "SubtitleReader", FakeReader)
+        extracted = []
+
+        def extract(video, wav):
+            extracted.append(video.name)
+            wav.write_bytes(b"RIFF")
+            return wav
+
+        monkeypatch.setattr(pipeline.audio_mod, "extract_audio", extract)
+        summary = pipeline.run(translating_settings(folder, subtitle_source="ocr"))
+        assert len(summary.done) == 2
+        assert extracted == ["phim1.mp4", "phim2.mp4"]
+        assert len(FakeDiarizer.instances[0].detected) == 2
+        assert not any(w.exists() for w in FakeDiarizer.instances[0].detected)
+        assert (folder / "phim2.speakers.json").exists()
+
+    def test_resume_from_stt_detects_when_file_missing(self, diar, stub_translator, folder):
+        (folder / "phim1.stt").write_text("1\n00:00:01,000 --> 00:00:02,000\n你好\n",
+                                          encoding="utf-8-sig")
+        summary = pipeline.run(translating_settings(folder))
+        assert len(summary.done) == 2
+        assert len(FakeDiarizer.instances[0].detected) == 2
+        data = json.loads((folder / "phim1.speakers.json").read_text(encoding="utf-8"))
+        assert len(data["cues"]) == 1
+        assert "VI:" in (folder / "phim1.srt").read_text(encoding="utf-8-sig")
+
+    def test_resume_from_stt_keeps_existing_file(self, diar, stub_translator, folder):
+        from videoocr import speakers
+        from videoocr.subtitle import Cue
+        (folder / "phim1.stt").write_text("1\n00:00:01,000 --> 00:00:02,000\n你好\n",
+                                          encoding="utf-8-sig")
+        smap = speakers.SpeakerMap({"N1": speakers.Speaker("male", 100, 1.0)}, ["N1"])
+        speakers.save_file(folder / "phim1.speakers.json", smap, [Cue(1, 2, "你好")])
+        pipeline.run(translating_settings(folder))
+        assert len(FakeDiarizer.instances[0].detected) == 1   # chỉ phim2
+        assert stub_translator["instance"].speakers_seen[0].speakers["N1"].gender == "male"
+
+    def test_diarizer_unloaded_with_whisper(self, diar, stub_translator, folder):
+        pipeline.run(translating_settings(folder, ai_after_all=True))
+        assert stub_translator["instance"].diarizer_loaded == [False, False]
+        assert FakeDiarizer.instances[0].loaded is False
+
+    def test_diarizer_unloaded_at_end(self, diar, stub_translator, folder):
+        pipeline.run(translating_settings(folder))
+        assert FakeDiarizer.instances[0].loaded is False

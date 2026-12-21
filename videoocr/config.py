@@ -165,6 +165,10 @@ class Settings:
     vad_gap_fill: bool = True
     # Tách giọng khỏi nhạc nền trước khi nhận dạng. Cần cài thêm setup_gpu.bat.
     vocal_separation: bool = False
+    # Nhận người nói và giọng nam/nữ (pyannote) để AI dịch xưng hô đúng.
+    speaker_detection: bool = True
+    # Giữ <video>.speakers.json cạnh .srt để trình phát chọn giọng đọc nam/nữ.
+    speaker_export: bool = True
     # Nhận dạng hết cả loạt rồi mới dịch/biên tập, trả model nhận dạng khỏi card
     # trước khi AI chạy. Có ích khi dùng LLM trên máy với card ít VRAM.
     ai_after_all: bool = False

@@ -17,6 +17,7 @@ from . import audio as audio_mod
 from . import chinese, cleaner, gpu, transcript
 from . import ocr as ocr_mod
 from . import separator as separator_mod
+from . import speakers as speakers_mod
 from .config import DEFAULT_ZH_PROMPT, Settings, resolve_model_dir
 from .document import DocInfo, read_docx, render_docx, title_from_filename
 from .editor import DocumentEditor
@@ -296,6 +297,7 @@ def _translate_srt(
     settings: Settings,
     emit: Emit,
     cancel: threading.Event,
+    speakers: "speakers_mod.SpeakerMap | None" = None,
 ) -> int:
     """Dịch một file SRT sang tiếng Việt. Trả về số khối đã dịch."""
     cues = parse_srt(source.read_text(encoding="utf-8-sig"))
@@ -305,10 +307,13 @@ def _translate_srt(
     def log(message: str, level: str) -> None:
         emit(Event(kind="log", message=message, level=level))
 
+    # Chỉ truyền nhãn khi có, để AI nào chưa biết tham số này vẫn chạy được.
+    extra = {"speakers": speakers} if speakers is not None else {}
     translated = translator.translate(
         [cue.text for cue in cues],
         log=log,
         should_cancel=cancel.is_set,
+        **extra,
     )
     if cancel.is_set():
         raise Cancelled()
@@ -392,6 +397,7 @@ def run(
 
     prompt = _prompt_for(settings)
     translator = _make_translator(settings, emit)
+    diarizer = _load_diarizer(settings, emit, translating=translator is not None)
     # Tách audio của video kế tiếp ngay trong lúc GPU còn đang bận với video
     # hiện tại, để CPU và GPU không phải chờ nhau.
     extractor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="extract")
@@ -424,7 +430,7 @@ def run(
 
             try:
                 cues, detected = _recognize(
-                    job, index, pending, transcriber, settings, prompt, emit, cancel)
+                    job, index, pending, transcriber, settings, prompt, emit, cancel, diarizer)
                 if two_phase:
                     recognized.append((job, cues, detected, time.monotonic() - started))
                     emit(Event(kind="recognized", index=index + 1, total=len(todo),
@@ -455,12 +461,16 @@ def run(
 
         if recognized and not summary.cancelled:
             _release(transcriber, len(recognized), use_ocr, emit)
+            if diarizer is not None:
+                diarizer.unload()
             _translate_recognized(recognized, translator, settings, emit, cancel, summary)
     finally:
         for future in pending.values():
             future.cancel()
         extractor.shutdown(wait=False, cancel_futures=True)
         transcriber.unload()
+        if diarizer is not None:
+            diarizer.unload()
         shutil.rmtree(temp_dir, ignore_errors=True)
 
     emit(Event(kind="finished", level=_outcome_level(summary), message=(
@@ -529,6 +539,74 @@ def _load_separator(model_dir: str | Path, emit: Emit) -> "separator_mod.VocalSe
                    message=f"Không nạp được model tách nền: {exc} Lần này nhận dạng bản gốc."))
         return None
     return separator
+
+
+def _wants_speakers(settings: Settings, translating: bool) -> bool:
+    """Nhãn người nói có dùng vào đâu không: cho AI dịch, hoặc cho trình phát."""
+    return settings.speaker_detection and (translating or settings.speaker_export)
+
+
+def _load_diarizer(settings: Settings, emit: Emit,
+                   translating: bool) -> "speakers_mod.Diarizer | None":
+    """Nạp pyannote. Không nạp được thì chỉ cảnh báo: video vẫn làm như thường."""
+    if not _wants_speakers(settings, translating):
+        return None
+    if not speakers_mod.available():
+        emit(Event(kind="log", level="warn", message=(
+            "Chưa cài thư viện nhận người nói, lần này dịch không có nhãn. "
+            + speakers_mod.INSTALL_HINT)))
+        return None
+    folder = Path(resolve_model_dir(settings.model_dir)) / speakers_mod.MODEL_FOLDER
+    diarizer = speakers_mod.Diarizer(
+        folder, log=lambda message: emit(Event(kind="log", message=message)))
+    try:
+        diarizer.load()
+    except Exception as exc:
+        emit(Event(kind="log", level="warn", message=(
+            f"Không nạp được model nhận người nói: {exc} Lần này không có nhãn.")))
+        return None
+    message = f"Nhận người nói bằng pyannote ({diarizer.device})."
+    if diarizer.device == "cpu":
+        message += " Không thấy GPU nên chạy bằng CPU, chậm hơn."
+    emit(Event(kind="log", message=message))
+    return diarizer
+
+
+def _detect_speakers(
+    diarizer: "speakers_mod.Diarizer",
+    video: Path,
+    cues: list[Cue],
+    emit: Emit,
+    wav: Path | None = None,
+) -> "speakers_mod.SpeakerMap | None":
+    """Nhận người nói cho một video rồi ghi <video>.speakers.json.
+
+    Không có ``wav`` thì tự tách audio ra thư mục tạm. Lỗi gì cũng chỉ cảnh báo
+    và trả None: nhãn người nói không bao giờ được làm hỏng một video.
+    """
+    started = time.monotonic()
+    work: Path | None = None
+    try:
+        if wav is None:
+            work = Path(tempfile.mkdtemp(prefix="videoocr_nguoinoi_"))
+            wav = audio_mod.extract_audio(video, work / "audio.wav")
+        smap = diarizer.detect(Path(wav), cues)
+        speakers_mod.save_file(speakers_mod.path_for(video), smap, cues)
+    except Exception as exc:
+        emit(Event(kind="log", level="warn",
+                   message=f"Không nhận được người nói ({video.name}): {exc}"))
+        return None
+    finally:
+        if work is not None:
+            shutil.rmtree(work, ignore_errors=True)
+    emit(Event(kind="log", message=f"Người nói: {smap.describe()} · {_elapsed(started)}"))
+    return smap
+
+
+def _settle_speakers(video: Path, settings: Settings) -> None:
+    """.stt vừa bị xoá hoặc vừa thành .srt: không giữ cho trình phát thì xoá file nhãn."""
+    if not settings.speaker_export:
+        speakers_mod.path_for(video).unlink(missing_ok=True)
 
 
 def translate_existing(
@@ -671,15 +749,20 @@ def _recognize(
     prompt: str | None,
     emit: Emit,
     cancel: threading.Event,
+    diarizer: "speakers_mod.Diarizer | None" = None,
 ) -> tuple[list[Cue], str | None]:
     """Nửa đầu của một video: nhận dạng (hoặc đọc chữ trên hình) ra .stt."""
-    if job.needs_transcribe and settings.subtitle_source == "ocr":
-        cues = _ocr_one(job, index, transcriber, settings, emit, cancel)
-        detected = settings.language
-        _write_srt(cues, job.stt)
-    elif job.needs_transcribe:
-        cues, detected = _transcribe_one(
-            job, index, pending, transcriber, settings, prompt, emit, cancel)
+    if job.needs_transcribe:
+        if settings.subtitle_source == "ocr":
+            cues = _ocr_one(job, index, transcriber, settings, emit, cancel)
+            detected = settings.language
+            found = _detect_speakers(diarizer, job.video, cues, emit) if diarizer else None
+        else:
+            cues, detected, found = _transcribe_one(
+                job, index, pending, transcriber, settings, prompt, emit, cancel, diarizer)
+        if found is None:
+            # .stt mới mà lần này không có nhãn: file nhãn cũ (nếu có) đã lệch.
+            speakers_mod.path_for(job.video).unlink(missing_ok=True)
         _write_srt(cues, job.stt)
     else:
         # Lần chạy trước đã nhận dạng xong, chỉ dở ở bước sau. Đừng bắt GPU
@@ -689,6 +772,19 @@ def _recognize(
         emit(Event(kind="log", message=(
             f"Dùng lại {job.stt.name} từ lần chạy trước, không nhận dạng lại."
         )))
+        if diarizer is not None and not speakers_mod.path_for(job.video).exists():
+            wav = None
+            future = pending.pop(index, None)
+            if future is not None:
+                try:
+                    wav = Path(future.result())
+                except Exception:
+                    wav = None
+            try:
+                _detect_speakers(diarizer, job.video, cues, emit, wav=wav)
+            finally:
+                if wav is not None:
+                    wav.unlink(missing_ok=True)
 
     emit(Event(kind="file_progress", index=index + 1, path=job.video, progress=1.0))
     return cues, detected
@@ -715,16 +811,19 @@ def _finish_one(
     if translator is None:
         # Không dịch thì bản nguyên ngữ chính là bản cuối cùng.
         _promote(job.stt, job.srt, cues)
+        _settle_speakers(job.video, settings)
         line = f"{job.srt.name} - {count} khối ({detected or 'không rõ'})"
     else:
         emit(Event(kind="translating", index=index + 1, path=job.video,
                    message=f"Đang dịch {job.stt.name} sang tiếng Việt..."))
         try:
-            _translate_srt(job.stt, job.srt, translator, settings, emit, cancel)
+            found = speakers_mod.load_file(speakers_mod.path_for(job.video), cues)
+            _translate_srt(job.stt, job.srt, translator, settings, emit, cancel, speakers=found)
             translated = "done"
             line = f"{job.srt.name} - {count} khối, đã dịch từ {detected or 'không rõ'}"
             if not settings.keep_stt:
                 job.stt.unlink(missing_ok=True)
+                _settle_speakers(job.video, settings)
         except Cancelled:
             raise
         except Exception as exc:
@@ -747,8 +846,12 @@ def _transcribe_one(
     prompt: str | None,
     emit: Emit,
     cancel: threading.Event,
-) -> tuple[list[Cue], str | None]:
-    """Tách audio, nhận dạng, dựng các khối phụ đề nguyên ngữ."""
+    diarizer: "speakers_mod.Diarizer | None" = None,
+) -> tuple[list[Cue], str | None, "speakers_mod.SpeakerMap | None"]:
+    """Tách audio, nhận dạng, dựng các khối phụ đề nguyên ngữ.
+
+    Có ``diarizer`` thì nhận người nói trên chính WAV gốc trước khi xoá nó.
+    """
     future = pending.pop(index, None)
     if future is None:
         raise RuntimeError("Không tách được audio.")
@@ -779,15 +882,19 @@ def _transcribe_one(
         words, detected = transcriber.transcribe(
             source, language=settings.language, initial_prompt=prompt, on_progress=report,
         )
+        cues = _build_subtitle(words, detected, settings)
+        if not cues:
+            raise RuntimeError("Không nhận ra câu thoại nào (video có thể không có tiếng nói).")
+        found = None
+        if diarizer is not None:
+            if cancel.is_set():
+                raise Cancelled()
+            found = _detect_speakers(diarizer, job.video, cues, emit, wav=wav)
     finally:
         wav.unlink(missing_ok=True)
         if source != wav:
             source.unlink(missing_ok=True)
-
-    cues = _build_subtitle(words, detected, settings)
-    if not cues:
-        raise RuntimeError("Không nhận ra câu thoại nào (video có thể không có tiếng nói).")
-    return cues, detected
+    return cues, detected, found
 
 
 def _load_reader(settings: Settings, emit: Emit) -> "ocr_mod.SubtitleReader":
@@ -1039,7 +1146,7 @@ def run_documents(
                 if job.needs_transcribe:
                     assert transcriber is not None
                     scaled = _scaled_progress(emit, 0.6)
-                    cues, _ = _transcribe_one(job, index, pending, transcriber,
+                    cues, _, _ = _transcribe_one(job, index, pending, transcriber,
                                               settings, None, scaled, cancel)
                     lines = _doc_lines(cues)
                     emit(Event(kind="stage", stage="txt", index=number, path=job.video,
