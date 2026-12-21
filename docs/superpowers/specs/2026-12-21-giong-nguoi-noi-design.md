@@ -133,7 +133,7 @@ Nhờ vậy "Dịch bản .stt có sẵn" dùng lại được nhãn mà không 
 
 - Mã hoá UTF-8 không BOM. Số thời gian tính bằng giây, làm tròn 2 chữ số sau dấu phẩy, đúng với mốc trong `.srt`.
 - `gender` chỉ có ba giá trị `male`, `female`, `unknown`. Dùng chữ tiếng Anh không dấu cho bên Kotlin/Dart dễ so sánh. Giao diện VideoOCR vẫn hiện "nam / nữ / chưa rõ".
-- `hz` là cao độ trung vị (số nguyên). `seconds` là tổng thời gian nói của người đó.
+- `hz` là cao độ trung vị (số nguyên), hoặc `null` khi không đo được (người đó không có khung nào đủ rõ giọng, ví dụ chỉ thì thầm). Trình phát phải chấp nhận `null`. `seconds` là tổng thời gian nói của người đó.
 - `cues` xếp đúng thứ tự câu trong `.srt`; phần tử thứ i ứng với khối phụ đề thứ i. `speaker` là `null` khi không gán được người.
 - Tên `N1`, `N2`… chỉ có nghĩa trong một video, đánh số theo thứ tự xuất hiện.
 - **Cách trình phát nên dùng:**

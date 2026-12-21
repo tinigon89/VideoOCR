@@ -271,8 +271,8 @@ chọn giọng nam hay nữ khi đọc phụ đề, thậm chí mỗi người m
 - Mã hoá UTF-8 không BOM. Số thời gian tính bằng giây, làm tròn 2 chữ số sau dấu
   phẩy, đúng với mốc trong `.srt`.
 - `gender` chỉ có ba giá trị `male`, `female`, `unknown`.
-- `hz` là cao độ trung vị (số nguyên, có thể là `null`). `seconds` là tổng thời gian
-  nói của người đó.
+- `hz` là cao độ trung vị (số nguyên), hoặc `null` khi không đo được: trình phát phải
+  chấp nhận `null`. `seconds` là tổng thời gian nói của người đó.
 - `cues` xếp đúng thứ tự câu trong `.srt`: phần tử thứ i ứng với khối phụ đề thứ i.
   `speaker` là `null` khi không gán được người.
 - Tên `N1`, `N2`… chỉ có nghĩa trong một video, đánh số theo thứ tự xuất hiện.

@@ -8,4 +8,4 @@
 #      mà faster-whisper đòi, cài thẳng là hai bản đè lên nhau)
 audio-separator>=0.30
 # Tách người nói (ai nói câu nào, giọng nam hay nữ) để AI dịch xưng hô đúng; model 32 MB tải lần đầu
-pyannote.audio>=4.2
+pyannote.audio>=4.2,<5

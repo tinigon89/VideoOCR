@@ -1374,3 +1374,81 @@ class TestSpeakerReviewFixes:
         pipeline.run(translating_settings(folder, speaker_export=False), events.append)
         done = [e for e in events if e.kind == "file_done"]
         assert len(done) == 2 and all(e.translated == "done" for e in done)
+
+
+class TestSpeakerMinorFixes:
+    def test_translate_existing_unloads_diarizer_before_translating(self, diar, stub_translator,
+                                                                     folder):
+        for name in ("phim1", "phim2"):
+            (folder / f"{name}.stt").write_text("1\n00:00:01,000 --> 00:00:02,000\n你好\n",
+                                                encoding="utf-8-sig")
+        pipeline.translate_existing(translating_settings(folder))
+        assert len(FakeDiarizer.instances[0].detected) == 2
+        assert stub_translator["instance"].diarizer_loaded == [False, False]
+        assert all(s is not None for s in stub_translator["instance"].speakers_seen)
+
+    def test_translate_existing_cancel_during_detection(self, diar, stub_translator, folder):
+        for name in ("phim1", "phim2"):
+            (folder / f"{name}.stt").write_text("1\n00:00:01,000 --> 00:00:02,000\n你好\n",
+                                                encoding="utf-8-sig")
+        cancel = threading.Event()
+
+        def emit(event):
+            if event.message.startswith("Người nói:"):
+                cancel.set()
+
+        summary = pipeline.translate_existing(translating_settings(folder), emit, cancel)
+        assert summary.cancelled
+        assert len(FakeDiarizer.instances[0].detected) == 1
+        assert FakeDiarizer.instances[0].loaded is False
+
+    def test_cancel_skips_resume_detection(self, diar, stub_translator, folder):
+        (folder / "phim1.stt").write_text("1\n00:00:01,000 --> 00:00:02,000\n你好\n",
+                                          encoding="utf-8-sig")
+        cancel = threading.Event()
+
+        def emit(event):
+            if event.message.startswith("Dùng lại"):
+                cancel.set()
+
+        pipeline.run(translating_settings(folder), emit, cancel)
+        assert FakeDiarizer.instances[0].detected == []
+
+    def test_cancel_during_ocr_skips_detection_but_keeps_stt(self, diar, stub_translator, folder,
+                                                             monkeypatch):
+        cancel = threading.Event()
+        FakeReader.made = []
+        monkeypatch.setattr(pipeline.ocr_mod, "available", lambda: True)
+        monkeypatch.setattr(pipeline.ocr_mod, "SubtitleReader", FakeReader)
+        original = FakeReader.read
+
+        def read(self, video, region, on_progress=None):
+            cues = original(self, video, region, on_progress)
+            cancel.set()
+            return cues
+
+        monkeypatch.setattr(FakeReader, "read", read)
+        extracted = []
+        monkeypatch.setattr(pipeline.audio_mod, "extract_audio",
+                            lambda video, wav: extracted.append(video) or wav)
+        pipeline.run(translating_settings(folder, subtitle_source="ocr"), cancel=cancel)
+        assert extracted == []
+        assert (folder / "phim1.stt").exists()
+
+    def test_missing_library_warning_without_translation(self, diar, folder, monkeypatch):
+        monkeypatch.setattr(pipeline.speakers_mod, "available", lambda: False)
+        events = []
+        pipeline.run(make_settings(folder), events.append)
+        warns = [e.message for e in events if "setup_gpu.bat" in e.message]
+        assert len(warns) == 1 and "dịch" not in warns[0].split(".")[0]
+
+    def test_transcriber_unloaded_when_diarizer_setup_crashes(self, diar, stub_environment,
+                                                              stub_translator, folder,
+                                                              monkeypatch):
+        def crash(*args, **kwargs):
+            raise RuntimeError("hỏng bất ngờ")
+
+        monkeypatch.setattr(pipeline, "_load_diarizer", crash)
+        with pytest.raises(RuntimeError):
+            pipeline.run(translating_settings(folder))
+        assert stub_environment["instance"].loaded is False

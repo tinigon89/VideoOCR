@@ -9,6 +9,7 @@ Kết quả được gửi cho AI dịch để chọn xưng hô, và được gh
 
 from __future__ import annotations
 
+import bisect
 import gc
 import importlib.util
 import json
@@ -219,13 +220,24 @@ def _realign(saved: list[tuple[float, float, str | None]], cues: Sequence[Cue]) 
     if len(saved) == len(cues) and all(abs(s[0] - c.start) <= ALIGN_SECONDS
                                         for s, c in zip(saved, cues)):
         return [s[2] for s in saved]
+    # Xếp theo mốc bắt đầu, kèm mốc kết thúc lớn nhất tính tới mỗi vị trí: mỗi câu
+    # chỉ phải xét khúc có thể chồng lên nó, nên phim dài cũng không làm đứng GUI.
+    order = sorted(range(len(saved)), key=lambda k: saved[k][0])
+    starts = [saved[k][0] for k in order]
+    reach: list[float] = []
+    for k in order:
+        reach.append(max(reach[-1], saved[k][1]) if reach else saved[k][1])
     result: list[str | None] = []
     for cue in cues:
-        best, best_shared = None, 0.0
-        for start, end, name in saved:
+        lo = bisect.bisect_right(reach, cue.start)
+        hi = bisect.bisect_left(starts, cue.end)
+        best, best_shared, best_k = None, 0.0, len(saved)
+        for j in range(lo, hi):
+            k = order[j]
+            start, end, name = saved[k]
             shared = _overlap(cue.start, cue.end, start, end)
-            if shared > best_shared:
-                best, best_shared = name, shared
+            if shared > best_shared or (shared == best_shared and shared > 0 and k < best_k):
+                best, best_shared, best_k = name, shared, k
         result.append(best)
     return result
 

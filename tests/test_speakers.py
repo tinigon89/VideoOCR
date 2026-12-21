@@ -375,3 +375,49 @@ def test_broken_model_folder_is_downloaded_again(tmp_path, monkeypatch):
     diarizer.load()
     assert diarizer.loaded and len(attempts) == 2
     assert downloads == [(speakers.MODEL_REPO, False)]
+
+
+def _brute_realign(saved, cues):
+    result = []
+    for cue in cues:
+        best, best_shared = None, 0.0
+        for start, end, name in saved:
+            shared = max(0.0, min(cue.end, end) - max(cue.start, start))
+            if shared > best_shared:
+                best, best_shared = name, shared
+        result.append(best)
+    return result
+
+
+def test_realign_matches_brute_force_on_messy_data():
+    import random
+    rng = random.Random(7)
+    saved, t = [], 0.0
+    for i in range(400):
+        length = rng.uniform(0.3, 6)
+        saved.append((round(t, 2), round(t + length, 2), f"N{rng.randint(1, 5)}"))
+        t += rng.uniform(-1.0, 4)          # có cả câu chồng lên nhau
+        t = max(t, 0)
+    saved.sort(key=lambda s: s[0])
+    cues = [Cue(s + rng.uniform(-0.8, 0.8), e + rng.uniform(-0.8, 0.8), "") for s, e, _ in saved]
+    rng.shuffle(cues)
+    cues = cues[:300] + [Cue(99999, 100000, "")]
+    assert speakers._realign(saved, cues) == _brute_realign(saved, cues)
+
+
+def test_realign_is_fast_for_long_edited_films():
+    import time
+    saved = [(i * 3.0, i * 3.0 + 2.5, f"N{i % 4 + 1}") for i in range(6000)]
+    cues = [Cue(i * 3.0 + 0.1, i * 3.0 + 2.4, "") for i in range(0, 6000, 2)]  # bỏ nửa số câu
+    started = time.perf_counter()
+    labels = speakers._realign(saved, cues)
+    assert time.perf_counter() - started < 0.5
+    assert labels[:3] == ["N1", "N3", "N1"]
+
+
+def test_save_writes_null_hz_when_pitch_unknown(tmp_path):
+    # Hợp đồng v1: hz là số nguyên hoặc null; trình phát phải chấp nhận null.
+    smap = SpeakerMap({"N1": Speaker("unknown", None, 0.4)}, ["N1"])
+    speakers.save_file(tmp_path / "p.speakers.json", smap, [Cue(0, 1, "a")])
+    data = json.loads((tmp_path / "p.speakers.json").read_text(encoding="utf-8"))
+    assert data["speakers"]["N1"] == {"gender": "unknown", "hz": None, "seconds": 0.4}

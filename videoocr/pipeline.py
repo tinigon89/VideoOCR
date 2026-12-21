@@ -397,7 +397,7 @@ def run(
 
     prompt = _prompt_for(settings)
     translator = _make_translator(settings, emit)
-    diarizer = _load_diarizer(settings, emit, translating=translator is not None)
+    diarizer: speakers_mod.Diarizer | None = None
     # Tách audio của video kế tiếp ngay trong lúc GPU còn đang bận với video
     # hiện tại, để CPU và GPU không phải chờ nhau.
     extractor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="extract")
@@ -415,6 +415,8 @@ def run(
     recognized: list[tuple[Job, list[Cue], str | None, float]] = []
 
     try:
+        # Nạp trong try để model nhận dạng vẫn được trả khỏi card nếu có gì hỏng.
+        diarizer = _load_diarizer(settings, emit, translating=translator is not None)
         schedule(0)
         for index, job in enumerate(todo):
             if cancel.is_set():
@@ -553,7 +555,7 @@ def _load_diarizer(settings: Settings, emit: Emit,
         return None
     if not speakers_mod.available():
         emit(Event(kind="log", level="warn", message=(
-            "Chưa cài thư viện nhận người nói, lần này dịch không có nhãn. "
+            "Chưa cài thư viện nhận người nói, lần này không có nhãn người nói. "
             + speakers_mod.INSTALL_HINT)))
         return None
     folder = Path(resolve_model_dir(settings.model_dir)) / speakers_mod.MODEL_FOLDER
@@ -675,51 +677,43 @@ def translate_existing(
                    message="Không dịch được vì thiếu API key hợp lệ."))
         return summary
 
-    # Nhận người nói chỉ cho video chưa có file nhãn; nạp model khi lần đầu cần.
-    diarizer: speakers_mod.Diarizer | None = None
-    tried_diarizer = False
-    try:
-        for index, (video, source, target) in enumerate(todo):
-            if cancel.is_set():
-                summary.cancelled = True
-                break
+    if _wants_speakers(settings, True):
+        _label_missing(todo, settings, emit, cancel)
+        if cancel.is_set():
+            summary.cancelled = True
 
-            emit(Event(kind="file_start", index=index + 1, total=len(todo),
-                       path=video, message=source.name, stage="translate"))
-            file_started = time.monotonic()
-            try:
-                found = None
-                cues = parse_srt(source.read_text(encoding=SRT_ENCODING))
-                if cues:
-                    found = _saved_speakers(video, cues, settings)
-                    if found is None and _wants_speakers(settings, True):
-                        if not tried_diarizer:
-                            tried_diarizer = True
-                            diarizer = _load_diarizer(settings, emit, translating=True)
-                        if diarizer is not None:
-                            found = _detect_speakers(diarizer, video, cues, emit)
-                count = _translate_srt(source, target, translator, settings, emit, cancel,
-                                       speakers=found)
-                if not settings.keep_stt:
-                    source.unlink(missing_ok=True)
-                    _settle_speakers(video, settings, emit)
-            except Cancelled:
-                summary.cancelled = True
-                break
-            except Exception as exc:
-                summary.failed.append((video, str(exc)))
-                emit(Event(kind="file_done", index=index + 1, total=len(todo), path=video,
-                           level="error", message=f"Lỗi: {exc}",
-                           stage="translate", translated="failed"))
-                continue
+    for index, (video, source, target) in enumerate(todo):
+        if cancel.is_set():
+            summary.cancelled = True
+            break
 
-            summary.done.append(video)
+        emit(Event(kind="file_start", index=index + 1, total=len(todo),
+                   path=video, message=source.name, stage="translate"))
+        file_started = time.monotonic()
+        try:
+            found = None
+            cues = parse_srt(source.read_text(encoding=SRT_ENCODING))
+            if cues:
+                found = _saved_speakers(video, cues, settings)
+            count = _translate_srt(source, target, translator, settings, emit, cancel,
+                                   speakers=found)
+            if not settings.keep_stt:
+                source.unlink(missing_ok=True)
+                _settle_speakers(video, settings, emit)
+        except Cancelled:
+            summary.cancelled = True
+            break
+        except Exception as exc:
+            summary.failed.append((video, str(exc)))
             emit(Event(kind="file_done", index=index + 1, total=len(todo), path=video,
-                       level="success", cues=count, translated="done", stage="translate",
-                       message=f"{target.name} - {count} khối đã dịch · {_elapsed(file_started)}"))
-    finally:
-        if diarizer is not None:
-            diarizer.unload()
+                       level="error", message=f"Lỗi: {exc}",
+                       stage="translate", translated="failed"))
+            continue
+
+        summary.done.append(video)
+        emit(Event(kind="file_done", index=index + 1, total=len(todo), path=video,
+                   level="success", cues=count, translated="done", stage="translate",
+                   message=f"{target.name} - {count} khối đã dịch · {_elapsed(file_started)}"))
 
     emit(Event(kind="log", message=f"Tình trạng AI: {translator.key_report()}"))
     level = _outcome_level(summary)
@@ -729,6 +723,38 @@ def translate_existing(
         f"lỗi {len(summary.failed)}. Tổng thời gian {_elapsed(started)}."
     )))
     return summary
+
+
+def _label_missing(
+    todo: list[tuple[Path, Path, Path]],
+    settings: Settings,
+    emit: Emit,
+    cancel: threading.Event,
+) -> None:
+    """Nhận người nói cho các .stt chưa có file nhãn, trước khi dịch.
+
+    Làm hết một lượt rồi trả pyannote khỏi card, để AI dịch (nhất là LLM trên
+    máy) có đủ VRAM. Model chỉ được nạp khi thật sự có video cần.
+    """
+    diarizer: speakers_mod.Diarizer | None = None
+    try:
+        for video, source, _ in todo:
+            if cancel.is_set():
+                return
+            try:
+                cues = parse_srt(source.read_text(encoding=SRT_ENCODING))
+            except OSError:
+                continue
+            if not cues or speakers_mod.load_file(speakers_mod.path_for(video), cues):
+                continue
+            if diarizer is None:
+                diarizer = _load_diarizer(settings, emit, translating=True)
+                if diarizer is None:
+                    return
+            _detect_speakers(diarizer, video, cues, emit)
+    finally:
+        if diarizer is not None:
+            diarizer.unload()
 
 
 def _release(model, count: int, use_ocr: bool, emit: Emit) -> None:
@@ -792,7 +818,8 @@ def _recognize(
         if settings.subtitle_source == "ocr":
             cues = _ocr_one(job, index, transcriber, settings, emit, cancel)
             detected = settings.language
-            found = _detect_speakers(diarizer, job.video, cues, emit) if diarizer else None
+            found = (_detect_speakers(diarizer, job.video, cues, emit)
+                     if diarizer is not None and not cancel.is_set() else None)
         else:
             cues, detected, found = _transcribe_one(
                 job, index, pending, transcriber, settings, prompt, emit, cancel, diarizer)
@@ -808,7 +835,8 @@ def _recognize(
         emit(Event(kind="log", message=(
             f"Dùng lại {job.stt.name} từ lần chạy trước, không nhận dạng lại."
         )))
-        if diarizer is not None and not speakers_mod.path_for(job.video).exists():
+        if (diarizer is not None and not cancel.is_set()
+                and not speakers_mod.path_for(job.video).exists()):
             wav = None
             future = pending.pop(index, None)
             if future is not None:
