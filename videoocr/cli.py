@@ -39,6 +39,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--ocr-region", metavar="X,Y,R,C",
                         help="Vùng phụ đề theo tỉ lệ khung hình: trái, trên, rộng, cao "
                              "(mặc định 0.05,0.75,0.9,0.22 là đáy khung hình)")
+    parser.add_argument("--ai-after-all", action="store_true",
+                        help="Nhận dạng hết cả loạt rồi mới dịch/biên tập, trả Whisper "
+                             "khỏi card trước (cho LLM trên máy có thêm VRAM)")
     parser.add_argument("--separate-vocals", action="store_true",
                         help="Tách giọng khỏi nhạc nền trước khi nhận dạng "
                              "(cần cài setup_gpu.bat, chạy bằng GPU)")
@@ -139,6 +142,8 @@ def settings_from_args(args: argparse.Namespace) -> Settings:
         settings.vad_gap_fill = False
     if args.separate_vocals:
         settings.vocal_separation = True
+    if args.ai_after_all:
+        settings.ai_after_all = True
     if args.ocr:
         settings.subtitle_source = "ocr"
     if args.ocr_region:

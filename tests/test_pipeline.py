@@ -925,3 +925,109 @@ class TestOcrSource:
         assert len(summary.done) == 2
         assert any(e.level == "warn" and "dùng CPU" in e.message for e in events)
         assert any("setup_gpu.bat" in e.message for e in events)
+
+
+class TestAiAfterAll:
+    """"Nhận dạng hết rồi mới dịch": nghe xong cả loạt, trả Whisper, rồi AI mới chạy."""
+
+    @pytest.fixture
+    def timeline(self, stub_environment, monkeypatch):
+        steps = []
+        listen, release = FakeTranscriber.transcribe, FakeTranscriber.unload
+
+        def transcribe(self, wav, **kwargs):
+            steps.append("nghe")
+            return listen(self, wav, **kwargs)
+
+        def unload(self):
+            if self.loaded:
+                steps.append("trả")
+            release(self)
+
+        monkeypatch.setattr(FakeTranscriber, "transcribe", transcribe)
+        monkeypatch.setattr(FakeTranscriber, "unload", unload)
+        original = FakeTranslator.translate
+
+        def translate(self, texts, **kwargs):
+            steps.append("dịch")
+            return original(self, texts, **kwargs)
+
+        monkeypatch.setattr(FakeTranslator, "translate", translate)
+        return steps
+
+    def test_off_by_default_translates_each_video_right_away(self, timeline, stub_translator,
+                                                             folder):
+        assert Settings().ai_after_all is False
+        pipeline.run(translating_settings(folder))
+        assert timeline == ["nghe", "dịch", "nghe", "dịch", "trả"]
+
+    def test_recognises_all_then_releases_then_translates(self, timeline, stub_translator,
+                                                          folder):
+        events = []
+        summary = pipeline.run(translating_settings(folder, ai_after_all=True), events.append)
+        assert timeline == ["nghe", "nghe", "trả", "dịch", "dịch"]
+        assert len(summary.done) == 2
+        assert "VI:" in (folder / "phim1.srt").read_text(encoding="utf-8-sig")
+        assert not list(folder.glob("*.stt"))
+        waiting = [e for e in events if e.kind == "recognized"]
+        assert [e.path.name for e in waiting] == ["phim1.mp4", "phim2.mp4"]
+        assert any("Trả Whisper khỏi card" in e.message for e in events)
+        done = [e for e in events if e.kind == "file_done"]
+        assert all(e.stage == "translate" and e.translated == "done" for e in done)
+
+    def test_without_translation_nothing_changes(self, timeline, folder):
+        pipeline.run(make_settings(folder, ai_after_all=True))
+        assert timeline == ["nghe", "nghe", "trả"]
+
+    def test_cancel_during_recognition_skips_translation(self, timeline, stub_translator,
+                                                         folder):
+        cancel = threading.Event()
+
+        def stop_after_first(event):
+            if event.kind == "recognized":
+                cancel.set()
+
+        summary = pipeline.run(translating_settings(folder, ai_after_all=True),
+                               stop_after_first, cancel)
+        assert summary.cancelled
+        assert "dịch" not in timeline
+        assert (folder / "phim1.stt").exists()        # bản nguyên ngữ còn để chạy tiếp
+
+    def test_failed_video_is_left_out_of_translation(self, timeline, stub_translator,
+                                                     folder, monkeypatch):
+        listen = FakeTranscriber.transcribe
+
+        def flaky(self, wav, **kwargs):
+            if wav.name.startswith("00000"):
+                raise RuntimeError("hỏng")
+            return listen(self, wav, **kwargs)
+
+        monkeypatch.setattr(FakeTranscriber, "transcribe", flaky)
+        summary = pipeline.run(translating_settings(folder, ai_after_all=True))
+        assert [video.name for video, _ in summary.failed] == ["phim1.mp4"]
+        assert [video.name for video in summary.done] == ["phim2.mp4"]
+
+    def test_documents_edit_after_all_transcribed(self, timeline, stub_editor, folder,
+                                                  monkeypatch):
+        make = pipeline._make_document
+
+        def edit(*args, **kwargs):
+            timeline.append("biên tập")
+            return make(*args, **kwargs)
+
+        monkeypatch.setattr(pipeline, "_make_document", edit)
+        summary = pipeline.run_documents(doc_settings(folder, ai_after_all=True))
+        assert timeline == ["nghe", "nghe", "trả", "biên tập", "biên tập"]
+        assert len(summary.done) == 2
+        assert (folder / "phim2.docx").stat().st_size > 0
+
+    def test_documents_default_interleaves(self, timeline, stub_editor, folder, monkeypatch):
+        make = pipeline._make_document
+
+        def edit(*args, **kwargs):
+            timeline.append("biên tập")
+            return make(*args, **kwargs)
+
+        monkeypatch.setattr(pipeline, "_make_document", edit)
+        pipeline.run_documents(doc_settings(folder))
+        assert timeline == ["nghe", "biên tập", "nghe", "biên tập", "trả"]

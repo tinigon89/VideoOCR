@@ -677,6 +677,10 @@ class App(ttk.Frame):
         self.var_filter = tk.BooleanVar(value=True)
         ttk.Checkbutton(tools, text="Lọc câu rác", variable=self.var_filter,
                         style="OnCard.TCheckbutton").grid(row=0, column=4)
+        self.var_ai_after = tk.BooleanVar(value=False)
+        ttk.Checkbutton(tools, text="Nhận dạng hết rồi mới dịch", variable=self.var_ai_after,
+                        style="OnCard.TCheckbutton").grid(
+            row=1, column=0, columnspan=2, sticky="w", pady=(8, 0), padx=(0, 22))
         self.var_separate = tk.BooleanVar(value=False)
         ttk.Checkbutton(tools, text="Tách giọng khỏi nhạc nền", variable=self.var_separate,
                         style="OnCard.TCheckbutton").grid(
@@ -693,7 +697,9 @@ class App(ttk.Frame):
             "quãng dài không ra chữ nào. Lọc câu rác bỏ những câu Whisper hay bịa ở đoạn "
             "nhạc nền, như lời kêu gọi đăng ký kênh. Tách giọng khỏi nhạc nền cho Whisper "
             "nghe bản chỉ còn giọng người: cần card NVIDIA, thêm chừng 1 phút cho mỗi 5 phút "
-            "video, và không phải video nào cũng nghe tốt hơn nên mặc định tắt."))
+            "video, và không phải video nào cũng nghe tốt hơn nên mặc định tắt. Nhận dạng "
+            "hết rồi mới dịch: nghe xong cả loạt, trả Whisper khỏi card rồi mới dịch hay "
+            "biên tập, để LLM trên máy có thêm VRAM; nên bật khi card dưới 16 GB."))
         hint.grid(row=4, column=0, columnspan=4, sticky="ew", pady=(10, 0))
         self._wrap(hint)
 
@@ -1521,6 +1527,7 @@ class App(ttk.Frame):
         self.var_vad.set(s.vad_filter)
         self.var_gap_fill.set(s.vad_gap_fill)
         self.var_separate.set(s.vocal_separation)
+        self.var_ai_after.set(s.ai_after_all)
         self.var_source.set(next((label for label, code in SOURCES
                                   if code == s.subtitle_source), SOURCES[0][0]))
         self.ocr_region = ocr_mod.Region.from_list(s.ocr_region)
@@ -1574,6 +1581,7 @@ class App(ttk.Frame):
         s.vad_filter = self.var_vad.get()
         s.vad_gap_fill = self.var_gap_fill.get()
         s.vocal_separation = self.var_separate.get()
+        s.ai_after_all = self.var_ai_after.get()
         s.subtitle_source = self._source()
         s.ocr_region = self.ocr_region.to_list()
         s.filter_hallucinations = self.var_filter.get()
@@ -1984,6 +1992,13 @@ class App(ttk.Frame):
             self.bar_file["value"] = event.progress * 100
             self.file_fraction = event.progress
             self._update_meter()
+
+        elif event.kind == "recognized":
+            # "Nhận dạng hết rồi mới dịch": đã có .stt, chờ tới lượt dịch.
+            self.bar_file["value"] = 100
+            self._set_state(event.path, "stt", f"Xong · {event.cues} khối", "have")
+            self._set_state(event.path, "srt", "Chờ dịch…", "wait")
+            self._log(f"[{event.index}/{event.total}] {event.message}", event.level)
 
         elif event.kind == "translating":
             self.var_status.set("Đang dịch sang tiếng Việt…")

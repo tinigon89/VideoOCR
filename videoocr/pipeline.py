@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gc
 import re
 import shutil
 import tempfile
@@ -402,6 +403,11 @@ def run(
             wav = temp_dir / f"{index:05d}.wav"
             pending[index] = extractor.submit(audio_mod.extract_audio, job.video, wav)
 
+    # Bật "Nhận dạng hết rồi mới dịch": vòng 1 chỉ nhận dạng ra .stt, trả model
+    # nhận dạng khỏi card, vòng 2 mới dịch. LLM trên máy có thêm VRAM để chạy.
+    two_phase = settings.ai_after_all and translator is not None
+    recognized: list[tuple[Job, list[Cue], str | None, float]] = []
+
     try:
         schedule(0)
         for index, job in enumerate(todo):
@@ -414,12 +420,20 @@ def run(
                 kind="file_start", index=index + 1, total=len(todo),
                 path=job.video, message=job.video.name,
             ))
+            started = time.monotonic()
 
             try:
-                line, cue_count, translated = _process_one(
-                    job, index, pending, transcriber, settings, prompt, emit, cancel,
-                    translator,
-                )
+                cues, detected = _recognize(
+                    job, index, pending, transcriber, settings, prompt, emit, cancel)
+                if two_phase:
+                    recognized.append((job, cues, detected, time.monotonic() - started))
+                    emit(Event(kind="recognized", index=index + 1, total=len(todo),
+                               path=job.video, cues=len(cues), message=(
+                                   f"{job.stt.name} - {len(cues)} khối, chờ dịch "
+                                   f"· {_elapsed(started)}")))
+                    continue
+                line, cue_count, translated = _finish_one(
+                    job, index, cues, detected, translator, settings, emit, cancel, started)
             except Cancelled:
                 summary.cancelled = True
                 break
@@ -438,6 +452,10 @@ def run(
                 kind="file_done", index=index + 1, total=len(todo), path=job.video,
                 level="success", message=line, cues=cue_count, translated=translated,
             ))
+
+        if recognized and not summary.cancelled:
+            _release(transcriber, len(recognized), use_ocr, emit)
+            _translate_recognized(recognized, translator, settings, emit, cancel, summary)
     finally:
         for future in pending.values():
             future.cancel()
@@ -599,7 +617,52 @@ def translate_existing(
     return summary
 
 
-def _process_one(
+def _release(model, count: int, use_ocr: bool, emit: Emit) -> None:
+    """Trả model nhận dạng khỏi card trước khi AI dịch hay biên tập."""
+    model.unload()
+    gc.collect()
+    name = "model OCR" if use_ocr else "Whisper"
+    emit(Event(kind="log", level="success", message=(
+        f"Đã nhận dạng xong {count} video. Trả {name} khỏi card để AI chạy.")))
+
+
+def _translate_recognized(
+    recognized: list[tuple[Job, list[Cue], str | None, float]],
+    translator: GeminiTranslator | None,
+    settings: Settings,
+    emit: Emit,
+    cancel: threading.Event,
+    summary: "Summary",
+) -> None:
+    """Vòng 2 của "Nhận dạng hết rồi mới dịch": dịch các .stt vừa làm."""
+    total = len(recognized)
+    emit(Event(kind="scan", total=total, message=f"Bắt đầu dịch {total} file."))
+    for number, (job, cues, detected, spent) in enumerate(recognized, start=1):
+        if cancel.is_set():
+            summary.cancelled = True
+            return
+        emit(Event(kind="file_start", index=number, total=total, path=job.video,
+                   message=job.stt.name, stage="translate"))
+        # Tính cả thời gian nhận dạng ở vòng 1 vào dòng tổng kết.
+        started = time.monotonic() - spent
+        try:
+            line, count, translated = _finish_one(
+                job, number - 1, cues, detected, translator, settings, emit, cancel, started)
+        except Cancelled:
+            summary.cancelled = True
+            return
+        except Exception as exc:
+            summary.failed.append((job.video, str(exc)))
+            emit(Event(kind="file_done", index=number, total=total, path=job.video,
+                       level="error", stage="translate", message=f"Lỗi: {exc}"))
+            continue
+        summary.done.append(job.video)
+        emit(Event(kind="file_done", index=number, total=total, path=job.video,
+                   level="success", stage="translate", message=line, cues=count,
+                   translated=translated))
+
+
+def _recognize(
     job: Job,
     index: int,
     pending: dict[int, Future],
@@ -608,14 +671,8 @@ def _process_one(
     prompt: str | None,
     emit: Emit,
     cancel: threading.Event,
-    translator: GeminiTranslator | None = None,
-) -> tuple[str, int, str]:
-    """Xử lý trọn một video: nhận dạng ra .stt rồi dựng .srt cuối cùng.
-
-    Trả về (dòng tóm tắt để ghi log, số khối phụ đề, kết quả phần dịch).
-    """
-    started = time.monotonic()
-
+) -> tuple[list[Cue], str | None]:
+    """Nửa đầu của một video: nhận dạng (hoặc đọc chữ trên hình) ra .stt."""
     if job.needs_transcribe and settings.subtitle_source == "ocr":
         cues = _ocr_one(job, index, transcriber, settings, emit, cancel)
         detected = settings.language
@@ -634,6 +691,24 @@ def _process_one(
         )))
 
     emit(Event(kind="file_progress", index=index + 1, path=job.video, progress=1.0))
+    return cues, detected
+
+
+def _finish_one(
+    job: Job,
+    index: int,
+    cues: list[Cue],
+    detected: str | None,
+    translator: GeminiTranslator | None,
+    settings: Settings,
+    emit: Emit,
+    cancel: threading.Event,
+    started: float,
+) -> tuple[str, int, str]:
+    """Nửa sau: dịch .stt ra .srt, hoặc đưa .stt lên thành .srt khi không dịch.
+
+    Trả về (dòng tóm tắt để ghi log, số khối phụ đề, kết quả phần dịch).
+    """
     count = len(cues)
     translated = ""
 
@@ -950,18 +1025,16 @@ def run_documents(
                 emit(Event(kind="log", message=warning, level="warn"))
             transcriber = _load_transcriber(settings, emit)
 
-        schedule(0)
-        for index, job in enumerate(todo):
-            if cancel.is_set():
-                summary.cancelled = True
-                break
-            schedule(index + 1)
+        def prepare(index: int, job: DocJob):
+            """Lấy bản chép lời: nhận dạng ra .txt, hoặc đọc .txt/.docx có sẵn.
+
+            Trả về (các dòng, mốc tiến độ bắt đầu biên tập, đoạn văn và tiêu đề
+            của .docx nguồn); None nếu lỗi (đã ghi vào summary).
+            """
             number = index + 1
             emit(Event(kind="file_start", index=number, total=len(todo), path=job.video,
                        message=job.video.name, mode="docx",
                        stage="transcribe" if job.needs_transcribe else "edit"))
-            file_started = time.monotonic()
-
             try:
                 if job.needs_transcribe:
                     assert transcriber is not None
@@ -973,30 +1046,29 @@ def run_documents(
                                mode="docx", message=f"Ghi {job.txt.name}"))
                     _write_text(transcript.render_txt(lines), job.txt,
                                 transcript.TXT_ENCODING)
-                    start = 0.6
-                elif job.source_docx is not None:
+                    return lines, 0.6, None, ""
+                if job.source_docx is not None:
                     title_hint, paragraphs = read_docx(job.source_docx)
                     if not paragraphs:
                         raise RuntimeError(f"{job.source_docx.name} không có đoạn văn nào.")
-                    lines = paragraphs
-                    start = 0.0
-                else:
-                    lines = transcript.read_txt(job.txt)
-                    if not lines:
-                        raise RuntimeError(f"{job.txt.name} trống.")
-                    start = 0.0
-            except Cancelled:
-                summary.cancelled = True
-                break
-            except OutOfMemoryError:
+                    return paragraphs, 0.0, paragraphs, title_hint
+                lines = transcript.read_txt(job.txt)
+                if not lines:
+                    raise RuntimeError(f"{job.txt.name} trống.")
+                return lines, 0.0, None, ""
+            except (Cancelled, OutOfMemoryError):
                 raise
             except Exception as exc:
                 summary.failed.append((job.video, str(exc)))
                 emit(Event(kind="file_done", index=number, total=len(todo), path=job.video,
                            level="error", mode="docx", stage="transcribe",
                            message=f"Lỗi: {exc}"))
-                continue
+                return None
 
+        def finish(index: int, job: DocJob, prepared, file_started: float) -> None:
+            """AI biên tập bản chép lời thành .docx."""
+            number = index + 1
+            lines, start, paragraphs, title_hint = prepared
             try:
                 if job.source_docx is not None:
                     count = _make_document(job, lines, editor, settings, emit, cancel,
@@ -1006,8 +1078,7 @@ def run_documents(
                     count = _make_document(job, lines, editor, settings, emit, cancel,
                                            number, start)
             except Cancelled:
-                summary.cancelled = True
-                break
+                raise
             except Exception as exc:
                 # Bản chép lời vẫn còn trong .txt; chạy lại là biên tập tiếp,
                 # không phải nhận dạng lại.
@@ -1019,8 +1090,7 @@ def run_documents(
                                     if job.source_docx is not None else
                                     f"{job.txt.name} đã có, nhưng chưa tạo được "
                                     f"{job.docx.name}: {exc}")))
-                continue
-
+                return
             summary.done.append(job.video)
             emit(Event(kind="file_done", index=number, total=len(todo), path=job.video,
                        level="success", mode="docx", stage="docx", cues=count,
@@ -1030,6 +1100,40 @@ def run_documents(
                                if job.source_docx is not None
                                else f"{len(lines)} câu thành {count} đoạn")
                            + f" · {_elapsed(file_started)}")))
+
+        # Bật "Nhận dạng hết rồi mới dịch": nhận dạng hết cả loạt, trả Whisper khỏi
+        # card, rồi AI mới biên tập. Tắt thì làm xong từng video một như cũ.
+        two_phase = settings.ai_after_all and transcriber is not None
+        waiting: list[tuple[int, DocJob, tuple, float]] = []
+        try:
+            schedule(0)
+            for index, job in enumerate(todo):
+                if cancel.is_set():
+                    summary.cancelled = True
+                    break
+                schedule(index + 1)
+                file_started = time.monotonic()
+                prepared = prepare(index, job)
+                if prepared is None:
+                    continue
+                if two_phase:
+                    waiting.append((index, job, prepared, file_started))
+                else:
+                    finish(index, job, prepared, file_started)
+
+            if waiting and not summary.cancelled:
+                transcribed = sum(1 for _, job, _, _ in waiting if job.needs_transcribe)
+                _release(transcriber, transcribed, False, emit)
+                for index, job, prepared, file_started in waiting:
+                    if cancel.is_set():
+                        summary.cancelled = True
+                        break
+                    emit(Event(kind="file_start", index=index + 1, total=len(todo),
+                               path=job.video, message=job.video.name, mode="docx",
+                               stage="edit"))
+                    finish(index, job, prepared, file_started)
+        except Cancelled:
+            summary.cancelled = True
     finally:
         for future in pending.values():
             future.cancel()

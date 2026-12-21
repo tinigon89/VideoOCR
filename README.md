@@ -140,6 +140,7 @@ tiếng Việt. Đổi chế độ thì bảng đổi luôn hai cột trạng th
 | **Lọc khoảng lặng (VAD)** | Bỏ qua đoạn không có tiếng nói. Nên để bật. |
 | **Nghe lại đoạn bị lọc** | Bộ lọc khoảng lặng hay tưởng lời thoại lẫn trong nhạc nền là nhạc, làm phụ đề hụt câu. Ô này cho Whisper nghe lại những quãng dài từ 6 giây trở lên chưa có chữ nào, cắt thành từng khúc 10 giây, và chỉ giữ câu nó nghe chắc chắn: câu bịa kiểu "字幕由 Amara.org 社群提供" hay "哼哼哼" lặp đi lặp lại bị bỏ. Tốn thêm vài giây mỗi video. Nên để bật. |
 | **Tách giọng khỏi nhạc nền** | Mặc định tắt. Tách giọng người ra khỏi nhạc nền bằng model BS-RoFormer rồi mới cho Whisper nghe. Cần card NVIDIA và cài thêm thư viện, xem [Tách giọng khỏi nhạc nền](#tách-giọng-khỏi-nhạc-nền). |
+| **Nhận dạng hết rồi mới dịch** | Mặc định tắt: nghe xong video nào thì dịch (hoặc biên tập) luôn video đó, Whisper nằm trên card suốt loạt. Bật thì nghe hết cả loạt trước, ghi .stt cho từng video, trả Whisper khỏi card, rồi mới dịch lần lượt. Nên bật khi dịch bằng LLM trên máy và card dưới 16 GB, xem [Card ít VRAM](#card-ít-vram-whisper-và-llm-cùng-chạy). |
 | **Lọc câu rác** | Xoá những câu quảng cáo Whisper hay bịa ra ở đoạn im lặng. Nên để bật. |
 | **Làm lại cả video đã xong** | Mặc định tắt, tức là video nào đã có phụ đề (hoặc .docx ở chế độ văn bản) thì bỏ qua. Nhờ vậy chạy lại giữa chừng không phải làm lại từ đầu. |
 | **Thư mục model** | Nơi tải và lưu model. Để trống là dùng `models\` cạnh app. |
@@ -437,8 +438,8 @@ Cần biết trước:
 - **Model nhỏ biên tập tiếng Việt kém hơn.** App vẫn đo lại từng đoạn như với
   Gemini: phần nào AI thêm hay bớt quá nhiều chữ thì giữ nguyên bản chép lời. Model
   càng nhỏ thì càng nhiều phần phải giữ nguyên.
-- Whisper và LLM cùng dùng card đồ hoạ. Card ít VRAM thì nên nạp model nhỏ, hoặc
-  chạy chép lời trước rồi dùng **Biên tập lại từ .txt** sau khi đã nạp LLM.
+- Whisper và LLM cùng dùng card đồ hoạ. Card ít VRAM thì bật **Nhận dạng hết rồi
+  mới dịch**, xem mục dưới.
 
 Model "biết suy nghĩ" (Gemma 4, Qwen 3…) mặc định nghĩ rất lâu trước khi trả lời:
 với một đoạn văn vài nghìn chữ, phần nghĩ ngốn hết ngữ cảnh và câu trả lời bị cắt
@@ -448,6 +449,31 @@ trang mất khoảng 2,5 phút trên RTX 4090.
 
 Kết quả JSON được ép theo schema (`response_format: json_schema`). Máy chủ nào
 không hỗ trợ thì app gửi lại kiểu thường kèm lời dặn chỉ trả JSON.
+
+### Card ít VRAM: Whisper và LLM cùng chạy
+
+Mặc định app nghe xong một video là dịch luôn video đó, nên Whisper `large-v3`
+(khoảng 4,3 GB) nằm trên card suốt loạt. Card 12 GB mà nạp thêm Gemma 12B Q4
+(khoảng 7–8 GB cộng ngữ cảnh) thì tràn: LM Studio đẩy bớt lớp sang RAM và dịch
+chậm đi vài lần.
+
+Bật **Nhận dạng hết rồi mới dịch** ở trang Nhận dạng giọng nói (dòng lệnh:
+`--ai-after-all`). App chạy hai đợt:
+
+1. Nghe hết các video được chọn, ghi `.stt` cho từng video. Cột Phụ đề hiện
+   *Chờ dịch…*.
+2. Trả Whisper (hoặc model OCR) khỏi card, rồi dịch lần lượt từng `.stt` ra `.srt`.
+
+Đo trên RTX 4090: giữ Whisper thì card dùng 12.089 MiB, trả xong còn 8.185 MiB,
+tức trả lại khoảng 3,9 GB cho LLM. Chế độ Văn bản cũng vậy: chép lời hết rồi mới
+biên tập.
+
+Bấm Dừng giữa đợt một thì các `.stt` đã nghe vẫn còn: lần sau bật lại, app dịch
+tiếp từ đó mà không nghe lại. Không bật dịch thì ô này không có tác dụng gì.
+
+Thêm cho card 12 GB: đặt *Context Length* 8192 khi nạp model trong LM Studio (đủ
+cho một lượt dịch, ngữ cảnh lớn hơn chỉ tốn VRAM), kéo *GPU Offload* lên tối đa,
+và nếu vẫn thiếu thì đổi Compute type của Whisper sang `int8_float16`.
 
 ## Gộp video
 
@@ -482,6 +508,7 @@ videoocr.bat "D:\Phim" --auto-language --overwrite
 videoocr.bat "D:\Phim" --compute-type int8_float16 --batch-size 4
 videoocr.bat "D:\Phim" --no-gap-fill               REM không nghe lại đoạn bị lọc
 videoocr.bat "D:\Phim" --separate-vocals           REM tách giọng khỏi nhạc nền trước
+videoocr.bat "D:\Phim" --translate --ai local --ai-after-all   REM nghe hết rồi mới dịch
 
 REM Đọc phụ đề in sẵn trên hình; vùng là trái,trên,rộng,cao theo tỉ lệ khung hình
 videoocr.bat "D:\Phim" --ocr --ocr-region 0.05,0.75,0.9,0.22 --translate

@@ -40,3 +40,8 @@ def test_sidebar_step_names_follow_the_source():
     from videoocr.gui import steps_for
     assert steps_for("srt", False, False, source="ocr")[1][1] == "Đọc chữ trên hình"
     assert steps_for("srt", False, False)[1][1] == "Nhận dạng lời nói"
+
+
+def test_ai_after_all():
+    assert not settings_for().ai_after_all
+    assert settings_for("--ai-after-all").ai_after_all

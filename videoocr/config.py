@@ -165,6 +165,9 @@ class Settings:
     vad_gap_fill: bool = True
     # Tách giọng khỏi nhạc nền trước khi nhận dạng. Cần cài thêm setup_gpu.bat.
     vocal_separation: bool = False
+    # Nhận dạng hết cả loạt rồi mới dịch/biên tập, trả model nhận dạng khỏi card
+    # trước khi AI chạy. Có ích khi dùng LLM trên máy với card ít VRAM.
+    ai_after_all: bool = False
     # Nguồn phụ đề: "speech" nghe bằng Whisper, "ocr" đọc chữ in trên hình.
     subtitle_source: str = "speech"
     # Vùng phụ đề trên hình (x, y, rộng, cao) theo tỉ lệ khung hình.
