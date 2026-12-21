@@ -187,3 +187,52 @@ def test_hint_to_keep_original(app):
     app.tree.selection_set(key(app, "b.mp4"))
     app._preview_selected()
     assert "Giữ bản nguyên ngữ .stt" in app.preview.var_caption.get()
+
+
+def test_combined_cues_put_original_above_translation():
+    from videoocr.preview import combined_cues
+    # Khác số khối: ghép theo mốc bắt đầu, câu không có bản dịch giữ nguyên.
+    result = combined_cues(cues(1, 2), [Cue(1, 2, "một")])
+    assert [c.text for c in result] == ["c1\nmột", "c2"]
+    same = combined_cues(cues(1), [Cue(1, 2, "một")])
+    assert same[0].text == "c1\nmột" and same[0].start == 1
+
+
+def test_cue_follows_video_time(app):
+    app.tree.selection_set(key(app, "a.mp4"))
+    app._preview_selected()
+    pv = app.preview
+    assert pv.cue_at(0.5) is None              # trước câu đầu
+    assert pv.cue_at(2.0) == 0
+    assert pv.cue_at(3.5) == 0                 # vừa hết câu: giữ tô sáng thêm chút
+    assert pv.cue_at(30.0) is None             # đã qua câu cuối
+    assert pv.cue_at(4.0) == 1
+    pv._on_time(4.0)
+    start, end = pv.text.tag_ranges("now")
+    assert "你怎么还在这里" in pv.text.get(start, end)
+
+
+def test_both_view_writes_combined_subtitle(app):
+    app.tree.selection_set(key(app, "a.mp4"))
+    app._preview_selected()
+    entry = app.preview.entry
+    sub = app.preview._render(entry, BOTH)
+    text = sub.read_text(encoding="utf-8")
+    assert "吉米，大家都去赶集了\nJimmy ơi, mọi người đi chợ" in text
+    assert app.preview._render(entry, ORIGINAL) == entry.stt
+
+
+def test_expand_window_follows_selection(app):
+    app.tree.selection_set(key(app, "a.mp4"))
+    app._preview_selected()
+    pv = app.preview
+    pv.expand()
+    assert pv.big is not None and pv.suspended
+    assert "吉米" in pv.big.text.get("1.0", "end")
+    pv._choose("translated")
+    assert "吉米" not in pv.big.text.get("1.0", "end")
+    app.tree.selection_set(key(app, "b.mp4"))
+    app._preview_selected()
+    assert pv.big.entry.video.name == "b.mp4"
+    pv.collapse()
+    assert pv.big is None and not pv.suspended

@@ -282,17 +282,20 @@ class Sidebar(tk.Frame):
 class Ring(tk.Canvas):
     """Vòng tiến độ: con số chủ đạo ở giữa, một dòng chú thích bên dưới."""
 
-    def __init__(self, master, size: int, thickness: int, fonts: dict) -> None:
+    def __init__(self, master, size: int, thickness: int, fonts: dict,
+                 hero_px: int = theme.HERO_PX) -> None:
         super().__init__(master, width=size, height=size, background=theme.PANEL,
                          highlightthickness=0, borderwidth=0)
         self.size, self.thickness = size, thickness
         centre = size // 2
         self._image = self.create_image(centre, centre)
-        self._hero = self.create_text(centre, centre - 8, text="", fill=theme.INK,
-                                      font=(fonts["display"], -theme.HERO_PX))
-        self._caption = self.create_text(centre, centre + 28, text="",
-                                         fill=theme.FAINT,
-                                         font=(fonts["ui"], theme.SIZE_HINT))
+        self._hero = self.create_text(centre, centre - hero_px // 5, text="", fill=theme.INK,
+                                      font=(fonts["display"], -hero_px))
+        # Chú thích tự xuống dòng cho vừa lòng vòng.
+        self._caption = self.create_text(centre, centre + hero_px // 2 + 4, text="",
+                                         fill=theme.FAINT, anchor="n", justify="center",
+                                         width=size - 2 * thickness - 16,
+                                         font=(fonts["ui"], theme.SIZE_HINT - 1))
         self.show(0.0, "", "")
 
     def show(self, fraction: float, hero: str, caption: str) -> None:
@@ -889,9 +892,23 @@ class App(ttk.Frame):
 
         ttk.Label(card, text="Tiến độ", style="CardTitle.TLabel").grid(
             row=0, column=0, columnspan=2, sticky="w")
-        # Vòng nhỏ lại để nhường chỗ cho khung Xem trước bên dưới.
-        self.ring = Ring(card, size=164, thickness=12, fonts=self.fonts)
-        self.ring.grid(row=1, column=0, columnspan=2, pady=(10, 10))
+        # Vòng nhỏ, bốn ô thời gian xếp bên cạnh: nhường chỗ cho video ở khung Xem trước.
+        top = ttk.Frame(card, style="OnCard.TFrame")
+        top.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(8, 6))
+        self.ring = Ring(top, size=124, thickness=10, fonts=self.fonts, hero_px=30)
+        self.ring.grid(row=0, column=0, sticky="nw")
+        stack = ttk.Frame(top, style="OnCard.TFrame")
+        stack.grid(row=0, column=1, sticky="nw", padx=(16, 0))
+        self.tiles: dict[str, tk.StringVar] = {}
+        for index, (key, label) in enumerate((
+            ("elapsed", "Đã chạy"), ("remaining", "Còn lại"),
+            ("started", "Bắt đầu lúc"), ("finish", "Xong lúc"),
+        )):
+            ttk.Label(stack, text=label, style="TileLabel.TLabel").grid(
+                row=index * 2, column=0, sticky="w")
+            self.tiles[key] = tk.StringVar(value="—")
+            ttk.Label(stack, textvariable=self.tiles[key], style="TileValue.TLabel").grid(
+                row=index * 2 + 1, column=0, sticky="w", pady=(0, 3))
 
         self.var_file = tk.StringVar(value="")
         ttk.Label(card, textvariable=self.var_file, style="FileName.TLabel",
@@ -903,30 +920,18 @@ class App(ttk.Frame):
 
         self.bar_file = ttk.Progressbar(card, maximum=100,
                                         style="CardPill.Horizontal.TProgressbar")
-        self.bar_file.grid(row=4, column=0, columnspan=2, sticky="ew", pady=(10, 14))
+        self.bar_file.grid(row=4, column=0, columnspan=2, sticky="ew", pady=(8, 12))
 
-        self.tiles: dict[str, tk.StringVar] = {}
-        for index, (key, label) in enumerate((
-            ("elapsed", "Đã chạy"), ("remaining", "Còn lại"),
-            ("started", "Bắt đầu lúc"), ("finish", "Xong lúc"),
-        )):
-            row, col = 5 + (index // 2) * 2, index % 2
-            ttk.Label(card, text=label, style="TileLabel.TLabel").grid(
-                row=row, column=col, sticky="w")
-            self.tiles[key] = tk.StringVar(value="—")
-            ttk.Label(card, textvariable=self.tiles[key], style="TileValue.TLabel").grid(
-                row=row + 1, column=col, sticky="w", pady=(0, 8))
-
-        ttk.Separator(card).grid(row=9, column=0, columnspan=2, sticky="ew", pady=(2, 10))
+        ttk.Separator(card).grid(row=5, column=0, columnspan=2, sticky="ew", pady=(0, 10))
         self.preview = Preview(card, self.fonts)
-        self.preview.grid(row=10, column=0, columnspan=2, sticky="nsew")
-        card.rowconfigure(10, weight=1)
+        self.preview.grid(row=6, column=0, columnspan=2, sticky="nsew")
+        card.rowconfigure(6, weight=1)
         self.btn_start = ttk.Button(card, text=START_LABEL[self.mode],
                                     style="CardAccent.TButton", command=self._start)
-        self.btn_start.grid(row=11, column=0, columnspan=2, sticky="ew", pady=(12, 0))
+        self.btn_start.grid(row=7, column=0, columnspan=2, sticky="ew", pady=(12, 0))
         self.btn_stop = ttk.Button(card, text="Dừng", style="CardRounded.TButton",
                                    command=self._stop, state="disabled")
-        self.btn_stop.grid(row=12, column=0, columnspan=2, sticky="ew", pady=(8, 0))
+        self.btn_stop.grid(row=8, column=0, columnspan=2, sticky="ew", pady=(8, 0))
 
     # ----- widget dùng lại ------------------------------------------------
 
@@ -1349,14 +1354,15 @@ class App(ttk.Frame):
             return "Bật “Giữ bản nguyên ngữ .stt” để xem song song bản gốc và bản dịch."
         return ""
 
-    def _preview_key(self, key: str | None) -> None:
+    def _preview_key(self, key: str | None, auto: bool = False) -> None:
         if not hasattr(self, "preview"):
             return
         entry = self.by_path.get(key) if key else None
         if entry is None or not self._in_mode(key):
-            self.preview.clear(mode=self.mode)
+            if not auto:
+                self.preview.clear(mode=self.mode)
             return
-        self.preview.show(entry, self.mode, self._preview_hint(entry))
+        self.preview.show(entry, self.mode, self._preview_hint(entry), auto=auto)
 
     def _preview_selected(self) -> None:
         self._preview_key(self._current_key())
@@ -1366,7 +1372,7 @@ class App(ttk.Frame):
         key = str(path)
         current = self._current_key()
         if current is None or current == key or current not in self.by_path:
-            self._preview_key(key)
+            self._preview_key(key, auto=True)
 
     def _open_output(self, key: str | None = None) -> None:
         """Mở file kết quả của dòng đang chọn: .srt hay .docx tuỳ chế độ."""

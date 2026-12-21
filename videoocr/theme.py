@@ -250,6 +250,13 @@ def _buttons(style: ttk.Style, ui: str) -> None:
     style.configure("QuietOn.TButton", foreground=ACCENT_DEEP,
                     font=(ui, SIZE_HINT, "bold"), anchor="center")
 
+    # Thanh tua video ở khung Xem trước.
+    style.configure("Seek.Horizontal.TScale", background=ACCENT, troughcolor=ACCENT_TRACK,
+                    bordercolor=PANEL, lightcolor=ACCENT, darkcolor=ACCENT_DEEP,
+                    sliderlength=14, sliderthickness=12, troughrelief="flat",
+                    gripcount=0)
+    style.map("Seek.Horizontal.TScale", background=[("active", ACCENT_DEEP)])
+
 
 def _fields(style: ttk.Style) -> None:
     for prefix, background in (("Rounded", SURFACE), ("Card", PANEL)):

@@ -86,6 +86,11 @@ if "%NEED_FFMPEG%"=="0" (
     )
 )
 
+REM ---------- 4b. Trinh phat video cho khung Xem truoc ----------
+echo.
+REM Loi tai thi app van chay, chi khong phat video trong khung Xem truoc.
+"%PY%" -m videoocr.player --install
+
 REM ---------- 5. Kiem tra GPU ----------
 echo.
 where nvidia-smi >nul 2>nul
