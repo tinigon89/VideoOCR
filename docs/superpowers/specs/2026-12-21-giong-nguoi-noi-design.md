@@ -24,12 +24,14 @@ Vì vậy nhãn phải phân biệt từng người, không chỉ ghi nam hay n�
 - Mỗi câu phụ đề có nhãn người nói ổn định trong cả video, kèm giới tính của người đó, ví dụ `N1 · nữ`.
 - Nhãn được gửi kèm từng câu cho AI dịch (Gemini và LLM trên máy), cùng quy tắc xưng hô theo người nói và người nghe.
 - Áp dụng cho cả lúc vừa nhận dạng xong và lúc bấm dịch lại bản `.stt` có sẵn.
+- Ghi thông tin người nói ra file `<video>.speakers.json` cạnh `.srt` (mặc định bật). Nhờ đó MC3D Player của người dùng (`H:\Projects\MC3D Player\Mobile`), lúc đọc phụ đề bằng giọng AI, chọn được giọng nam hay nữ, thậm chí mỗi người một giọng. Định dạng file là hợp đồng giữa hai app, ghi rõ ở dưới.
 - Máy tester tải model không cần token Hugging Face.
 - Chạy nhanh: khoảng 1–2 phút cho 1 giờ video trên card 12 GB.
 
 ## Không làm (lần này)
 
-- Không gắn nhãn người nói vào file `.srt` cuối cùng. Người xem không thấy `N1:` trên phụ đề.
+- Không gắn nhãn người nói vào file `.srt` cuối cùng. Người xem không thấy `N1:` trên phụ đề. Thông tin cho trình phát nằm ở file JSON riêng: SRT không có chỗ cho ghi chú, và mẹo giấu nhãn kiểu `{\...}` mỗi trình phát xử lý một khác, lỡ hiện ra là hỏng phụ đề. Còn MC3D (Media3) nhận chữ đã qua bộ đọc phụ đề, nên nhãn giấu kiểu đó cũng không tới được phần đọc giọng.
+- Không sửa MC3D Player. Người dùng tự làm bên đó theo định dạng JSON ở dưới.
 - Không gắn nhãn cho chế độ văn bản (.txt/.docx). Có thể làm sau, chẳng hạn chép lời kiểu "Người 1: …".
 - Không cho người dùng đặt tên hay sửa giới tính từng người trong app. Muốn ép thì vẫn ghi vào ô "Hướng dẫn dịch".
 - Không nhận độ tuổi hay giọng trẻ con.
@@ -37,7 +39,7 @@ Vì vậy nhãn phải phân biệt từng người, không chỉ ghi nam hay n�
 ## Điều không được để xảy ra
 
 - **Không làm hỏng việc dịch.** Nhận người nói lỗi, thiếu thư viện hay hết VRAM thì video vẫn dịch như hôm nay, không nhãn, chỉ ghi một dòng cảnh báo vào nhật ký.
-- **Không ghi gì lạ cạnh video ngoài file trung gian đã nêu** (xem phần File kèm theo).
+- **Không ghi gì lạ cạnh video ngoài `.speakers.json`** (xem phần File kèm theo), và không để file này lệch với `.srt` đang có.
 - **Không bắt máy tester đăng nhập Hugging Face.**
 - **"Hướng dẫn dịch" luôn được ưu tiên hơn nhãn tự nhận.**
 
@@ -98,33 +100,54 @@ Phần tính toán không dính GUI, test được riêng:
 
 ### File kèm theo: `<video>.speakers.json`
 
-Kết quả ghi cạnh `.stt`, ví dụ `phim.mp4` thì có `phim.speakers.json`, theo cùng vòng đời với `.stt`:
+Ví dụ `phim.mp4` thì có `phim.speakers.json`. Mỗi câu trong file ứng với đúng một câu trong `.stt` và trong `.srt`: bước dịch giữ nguyên số khối và mốc thời gian, nên một file dùng được cho cả hai.
 
-- được tạo cùng lúc với `.stt`;
-- bị xoá khi `.stt` bị xoá (tắt "giữ .stt" và dịch xong);
-- được ghi đè khi nhận dạng lại.
+**Vòng đời**
+- Được ghi cùng lúc với `.stt`, ngay sau khi nhận người nói xong.
+- **Ô "Lưu cho trình phát" bật (mặc định):** file được giữ lại cạnh `.srt` cuối cùng, kể cả khi `.stt` bị xoá sau khi dịch.
+- **Ô đó tắt:** file chỉ là file trung gian, bị xoá cùng lúc `.stt` bị xoá (tắt "giữ .stt" và dịch xong), hoặc khi `.stt` được đổi thành `.srt` lúc không dịch.
+- **Không để file cũ lệch với `.srt` mới.** Mỗi khi app ghi `.srt` mới cho một video mà lần này không có kết quả người nói (lỗi, thiếu thư viện, tuỳ chọn tắt), thì xoá `.speakers.json` cũ của video đó.
+- Nhận dạng lại thì ghi đè.
+- Video bị bỏ qua vì đã có phụ đề thì không đụng tới file.
 
 Nhờ vậy "Dịch bản .stt có sẵn" dùng lại được nhãn mà không phải chạy lại.
 
-Nội dung:
+**Định dạng (hợp đồng với MC3D Player, phiên bản 1)**
 
 ```json
 {
   "version": 1,
+  "generator": "VideoOCR",
   "model": "Tinigon/pyannote-diarization-community-1",
-  "speakers": {"N1": {"gender": "nữ", "hz": 235, "seconds": 73.2}, "N2": {...}},
-  "cues": [{"start": 1.70, "speaker": "N1"}, {"start": 7.30, "speaker": null}, ...]
+  "speakers": {
+    "N1": {"gender": "female", "hz": 235, "seconds": 73.2},
+    "N2": {"gender": "male", "hz": 102, "seconds": 107.5},
+    "N3": {"gender": "unknown", "hz": 163, "seconds": 5.0}
+  },
+  "cues": [
+    {"start": 1.70, "end": 6.90, "speaker": "N1"},
+    {"start": 7.30, "end": 8.60, "speaker": null}
+  ]
 }
 ```
 
-- `cues` xếp đúng thứ tự câu trong `.stt`, kèm `start` để đối chiếu.
-- Khi đọc lại, nếu số câu hoặc mốc thời gian không khớp `.stt` (người dùng đã sửa tay `.stt`) thì gán lại theo mốc thời gian. Không gán được thì bỏ nhãn của câu đó.
+- Mã hoá UTF-8 không BOM. Số thời gian tính bằng giây, làm tròn 2 chữ số sau dấu phẩy, đúng với mốc trong `.srt`.
+- `gender` chỉ có ba giá trị `male`, `female`, `unknown`. Dùng chữ tiếng Anh không dấu cho bên Kotlin/Dart dễ so sánh. Giao diện VideoOCR vẫn hiện "nam / nữ / chưa rõ".
+- `hz` là cao độ trung vị (số nguyên). `seconds` là tổng thời gian nói của người đó.
+- `cues` xếp đúng thứ tự câu trong `.srt`; phần tử thứ i ứng với khối phụ đề thứ i. `speaker` là `null` khi không gán được người.
+- Tên `N1`, `N2`… chỉ có nghĩa trong một video, đánh số theo thứ tự xuất hiện.
+- **Cách trình phát nên dùng:**
+  - Ghép theo số thứ tự câu. Nếu số câu khác số khối trong `.srt`, hoặc `start` lệch quá 0,5 giây, thì ghép theo mốc thời gian (câu `.srt` lấy phần tử có khoảng thời gian chồng lên nhiều nhất).
+  - Không ghép được thì dùng giọng mặc định.
+  - Gặp `version` lớn hơn 1 thì vẫn đọc các trường đã biết, bỏ qua trường lạ. Sau này chỉ được **thêm** trường, không đổi nghĩa trường cũ; muốn đổi nghĩa thì tăng `version`.
+- **Khi app tự đọc lại file** (dịch lại, Xem trước): nếu số câu hoặc mốc thời gian không khớp `.stt`/`.srt` (người dùng đã sửa tay) thì gán lại theo mốc thời gian. Không gán được thì bỏ nhãn của câu đó.
 
 ### Chạy ở đâu trong quy trình
 
 **Nhận dạng bằng Whisper (`_transcribe_one`):**
 - Ngay sau Whisper, trước khi xoá WAV tạm, chạy nhận người nói trên chính WAV gốc đó (bản đã tách audio, không phải bản tách nền).
 - Ghi `.speakers.json` cùng lúc với `.stt`.
+- Không dịch (chỉ đổi `.stt` thành `.srt`) mà ô "Lưu cho trình phát" bật thì vẫn giữ file JSON cạnh `.srt`.
 
 **Đọc phụ đề trên hình (OCR):** không có WAV sẵn, nên tự tách audio của video ra WAV tạm (`audio.extract_audio`), chạy xong thì xoá.
 
@@ -142,8 +165,9 @@ Nội dung:
 **Dịch lại bản `.stt` có sẵn (`translate_existing`):**
 - Có `.speakers.json` thì dùng.
 - Chưa có, mà tuỳ chọn đang bật và thư viện đã cài: tách audio từ video, chạy nhận người nói, ghi file rồi mới dịch.
+- Dịch xong thì xử lý file JSON theo đúng vòng đời ở trên (giữ cạnh `.srt` hay xoá cùng `.stt`).
 
-**Chạy khi nào:** khi tuỳ chọn bật và có dịch. Không dịch thì nhãn vô dụng (không gắn vào `.srt`), nên bỏ qua.
+**Chạy khi nào:** khi ô nhận người nói bật **và** (có dịch **hoặc** ô "Lưu cho trình phát" bật). Không dịch mà cũng không lưu cho trình phát thì nhãn không dùng vào đâu, nên bỏ qua.
 
 ### Gửi cho AI dịch
 
@@ -165,23 +189,22 @@ Có nhãn thì:
 
 ### Giao diện và cài đặt
 
-- **Cài đặt mới:** `Settings.speaker_detection: bool = True`.
-  - Mặc định bật, vì chạy nhanh và chỉ giúp xưng hô tốt hơn.
-  - Chưa cài thư viện thì tự bỏ qua, mỗi lượt chạy chỉ ghi một dòng nhật ký.
-- **Ô tích "Nhận giọng nam/nữ khi dịch"** ở trang nhận dạng, khu `tools`, cạnh "Tách giọng khỏi nhạc nền".
-  - Chưa cài thì hiện chữ mờ "chưa cài, chạy setup_gpu.bat", giống ô tách nền.
-  - Thêm một câu vào đoạn gợi ý bên dưới: ô này làm gì, tốn khoảng 1–2 phút cho mỗi giờ video, chỉ chạy khi có dịch.
-- **CLI:** thêm `--no-speakers` để tắt, theo kiểu các cờ hiện có trong `cli.py`.
+- **Hai cài đặt mới, cùng mặc định bật:**
+  - `Settings.speaker_detection: bool = True`: nhận người nói. Chạy nhanh và chỉ giúp xưng hô tốt hơn. Chưa cài thư viện thì tự bỏ qua, mỗi lượt chạy chỉ ghi một dòng nhật ký.
+  - `Settings.speaker_export: bool = True`: giữ `.speakers.json` cạnh `.srt` cho trình phát. Người dùng chọn mặc định bật.
+- **Hai ô tích** ở trang nhận dạng, khu `tools`, cạnh "Tách giọng khỏi nhạc nền":
+  - "Nhận người nói (giọng nam/nữ)". Chưa cài thì hiện chữ mờ "chưa cài, chạy setup_gpu.bat", giống ô tách nền.
+  - "Lưu cho trình phát (.speakers.json)". Mờ đi, không bấm được, khi ô trên tắt hoặc chưa cài.
+  - Thêm vào đoạn gợi ý bên dưới: ô thứ nhất làm gì và tốn khoảng 1–2 phút cho mỗi giờ video; ô thứ hai ghi file kèm `.srt` để trình phát như MC3D Player chọn giọng đọc nam/nữ.
+- **CLI:** thêm `--no-speakers` (tắt hẳn) và `--no-speaker-file` (nhận người nói cho AI dịch nhưng không giữ file), theo kiểu các cờ hiện có trong `cli.py`.
 - **Nhật ký, mỗi video một dòng**, ví dụ: `Người nói: 4 người (N1 nữ, N2 nữ, N3 nữ, N4 nữ) · 8 giây`.
-- **Khung Xem trước:** khi có `.speakers.json` cạnh video, mỗi dòng trong danh sách câu hiện nhãn mờ `N1 nữ` trước nội dung. Không có thì giữ nguyên như hiện nay.
-  - Vì file này đi cùng `.stt`, nhãn chỉ hiện khi bật "Giữ bản nguyên ngữ .stt", hoặc trong lúc chờ dịch ở chế độ "Nhận dạng hết rồi mới dịch". Sau một lượt dịch bình thường thì không còn nhãn.
-  - Chấp nhận như vậy, để không ghi thêm file cạnh video (quyết định của người viết thiết kế, người dùng chưa yêu cầu nhãn ở Xem trước). Phần việc ở Xem trước vì thế chỉ cần lo trường hợp đó.
+- **Khung Xem trước:** khi có `.speakers.json` cạnh video, mỗi dòng trong danh sách câu hiện nhãn mờ `N1 nữ` trước nội dung, ở mọi chế độ xem. Không có file thì giữ nguyên như hiện nay. Vì ô "Lưu cho trình phát" mặc định bật, nhãn thường còn cả sau khi dịch xong.
 
 ### Cài đặt và tài liệu
 
 - `requirements-gpu.txt`: thêm `pyannote.audio>=4.2`, kèm chú thích.
 - `setup_gpu.bat`: cập nhật dòng mô tả. Builder quyết định có thêm `torchaudio` vào bước 1 không (xem phần thư viện).
-- `README.md`: thêm mục "Nhận người nói" (làm gì, cài thế nào, file `.speakers.json`, nguồn và giấy phép model CC-BY-4.0, ghi công pyannote).
+- `README.md`: thêm mục "Nhận người nói" (làm gì, cài thế nào, nguồn và giấy phép model CC-BY-4.0, ghi công pyannote). Có thêm mục con mô tả định dạng `.speakers.json` phiên bản 1 y như phần trên, để làm trình phát (MC3D Player) đọc theo.
 
 ### Kiểm thử
 
@@ -193,7 +216,8 @@ Có nhãn thì:
   - đọc/ghi `.speakers.json`, và trường hợp `.stt` đã bị sửa.
 - **Test prompt:** không nhãn thì prompt y như cũ; có nhãn thì có trường `nguoi_noi`, có khối quy tắc, và khối quy tắc đứng trước "Yêu cầu riêng của người dùng".
 - **Test pipeline** với bộ nhận người nói giả:
-  - ghi và xoá `.speakers.json` theo `.stt`;
+  - vòng đời `.speakers.json`: ô "Lưu cho trình phát" bật thì còn cạnh `.srt` sau khi dịch và sau khi đổi `.stt` thành `.srt`; tắt thì bị xoá cùng `.stt`; ghi `.srt` mới mà không có kết quả người nói thì xoá file cũ;
+  - file ghi ra đúng định dạng phiên bản 1: `gender` chỉ là `male`/`female`/`unknown`, số phần tử `cues` bằng số khối `.srt`, `start`/`end` khớp mốc `.srt`;
   - lỗi và hết VRAM không làm hỏng việc dịch;
   - `translate_existing` dùng file có sẵn;
   - chế độ OCR tự tách audio.
@@ -211,6 +235,7 @@ Có nhãn thì:
 - **Thử tay trước khi giao:**
   - Dịch lại video Hsin. Không còn câu nào tự xưng "anh", và "Thank you." không còn dịch thành "Cảm ơn anh".
   - Chạy đoạn Gemini Man 15 phút. Nhãn Henry/Danny đúng như bảng ở trên.
+  - Mở một `.speakers.json` vừa ghi, đối chiếu vài câu với `.srt` cùng tên: cùng số câu, cùng mốc thời gian.
   - Chỉ đọc file trong ổ J. Mọi file sinh ra đặt trong thư mục tạm.
 
 ## Để builder tự quyết
