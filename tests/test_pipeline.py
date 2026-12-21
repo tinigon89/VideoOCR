@@ -1236,3 +1236,65 @@ class TestSpeakers:
     def test_diarizer_unloaded_at_end(self, diar, stub_translator, folder):
         pipeline.run(translating_settings(folder))
         assert FakeDiarizer.instances[0].loaded is False
+
+
+class TestSpeakersTranslateExisting:
+    def stt(self, folder, name="phim1"):
+        target = folder / f"{name}.stt"
+        target.write_text("1\n00:00:01,000 --> 00:00:02,000\n你好\n", encoding="utf-8-sig")
+        return target
+
+    def test_translate_existing_uses_saved_file(self, diar, stub_translator, folder):
+        from videoocr import speakers
+        from videoocr.subtitle import Cue
+        self.stt(folder)
+        smap = speakers.SpeakerMap({"N1": speakers.Speaker("male", 100, 1.0)}, ["N1"])
+        speakers.save_file(folder / "phim1.speakers.json", smap, [Cue(1, 2, "你好")])
+        summary = pipeline.translate_existing(translating_settings(folder))
+        assert len(summary.done) == 1
+        assert FakeDiarizer.instances == []
+        assert stub_translator["instance"].speakers_seen[0].label_for(0) == "N1 (nam)"
+
+    def test_translate_existing_detects_when_missing(self, diar, stub_translator, folder):
+        self.stt(folder)
+        self.stt(folder, "phim2")
+        summary = pipeline.translate_existing(translating_settings(folder))
+        assert len(summary.done) == 2
+        assert len(FakeDiarizer.instances) == 1
+        assert len(FakeDiarizer.instances[0].detected) == 2
+        assert FakeDiarizer.instances[0].loaded is False
+        assert (folder / "phim1.speakers.json").exists()
+        assert stub_translator["instance"].speakers_seen[0].cues == ["N1"]
+
+    def test_translate_existing_detection_off(self, diar, stub_translator, folder):
+        self.stt(folder)
+        pipeline.translate_existing(translating_settings(folder, speaker_detection=False))
+        assert FakeDiarizer.instances == []
+        assert stub_translator["instance"].speakers_seen == [None]
+
+    def test_translate_existing_survives_extract_failure(self, diar, stub_translator, folder,
+                                                         monkeypatch):
+        def broken(video, wav):
+            raise RuntimeError("ffmpeg không đọc được video")
+
+        monkeypatch.setattr(pipeline.audio_mod, "extract_audio", broken)
+        self.stt(folder)
+        events = []
+        summary = pipeline.translate_existing(translating_settings(folder), events.append)
+        assert len(summary.done) == 1
+        assert any(e.level == "warn" and "ffmpeg" in e.message for e in events)
+        assert not (folder / "phim1.speakers.json").exists()
+        assert "VI:" in (folder / "phim1.srt").read_text(encoding="utf-8-sig")
+
+    def test_translate_existing_settles_file(self, diar, stub_translator, folder):
+        self.stt(folder)
+        pipeline.translate_existing(translating_settings(folder, speaker_export=False))
+        assert not (folder / "phim1.stt").exists()
+        assert not (folder / "phim1.speakers.json").exists()
+        assert stub_translator["instance"].speakers_seen[0] is not None
+
+    def test_translate_existing_keeps_file_for_player(self, diar, stub_translator, folder):
+        self.stt(folder)
+        pipeline.translate_existing(translating_settings(folder))
+        assert not (folder / "phim1.stt").exists()
+        assert (folder / "phim1.speakers.json").exists()

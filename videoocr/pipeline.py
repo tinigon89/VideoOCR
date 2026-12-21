@@ -658,32 +658,51 @@ def translate_existing(
                    message="Không dịch được vì thiếu API key hợp lệ."))
         return summary
 
-    for index, (video, source, target) in enumerate(todo):
-        if cancel.is_set():
-            summary.cancelled = True
-            break
+    # Nhận người nói chỉ cho video chưa có file nhãn; nạp model khi lần đầu cần.
+    diarizer: speakers_mod.Diarizer | None = None
+    tried_diarizer = False
+    try:
+        for index, (video, source, target) in enumerate(todo):
+            if cancel.is_set():
+                summary.cancelled = True
+                break
 
-        emit(Event(kind="file_start", index=index + 1, total=len(todo),
-                   path=video, message=source.name, stage="translate"))
-        file_started = time.monotonic()
-        try:
-            count = _translate_srt(source, target, translator, settings, emit, cancel)
-            if not settings.keep_stt:
-                source.unlink(missing_ok=True)
-        except Cancelled:
-            summary.cancelled = True
-            break
-        except Exception as exc:
-            summary.failed.append((video, str(exc)))
+            emit(Event(kind="file_start", index=index + 1, total=len(todo),
+                       path=video, message=source.name, stage="translate"))
+            file_started = time.monotonic()
+            try:
+                found = None
+                cues = parse_srt(source.read_text(encoding=SRT_ENCODING))
+                if cues:
+                    found = speakers_mod.load_file(speakers_mod.path_for(video), cues)
+                    if found is None and _wants_speakers(settings, True):
+                        if not tried_diarizer:
+                            tried_diarizer = True
+                            diarizer = _load_diarizer(settings, emit, translating=True)
+                        if diarizer is not None:
+                            found = _detect_speakers(diarizer, video, cues, emit)
+                count = _translate_srt(source, target, translator, settings, emit, cancel,
+                                       speakers=found)
+                if not settings.keep_stt:
+                    source.unlink(missing_ok=True)
+                    _settle_speakers(video, settings)
+            except Cancelled:
+                summary.cancelled = True
+                break
+            except Exception as exc:
+                summary.failed.append((video, str(exc)))
+                emit(Event(kind="file_done", index=index + 1, total=len(todo), path=video,
+                           level="error", message=f"Lỗi: {exc}",
+                           stage="translate", translated="failed"))
+                continue
+
+            summary.done.append(video)
             emit(Event(kind="file_done", index=index + 1, total=len(todo), path=video,
-                       level="error", message=f"Lỗi: {exc}",
-                       stage="translate", translated="failed"))
-            continue
-
-        summary.done.append(video)
-        emit(Event(kind="file_done", index=index + 1, total=len(todo), path=video,
-                   level="success", cues=count, translated="done", stage="translate",
-                   message=f"{target.name} - {count} khối đã dịch · {_elapsed(file_started)}"))
+                       level="success", cues=count, translated="done", stage="translate",
+                       message=f"{target.name} - {count} khối đã dịch · {_elapsed(file_started)}"))
+    finally:
+        if diarizer is not None:
+            diarizer.unload()
 
     emit(Event(kind="log", message=f"Tình trạng AI: {translator.key_report()}"))
     level = _outcome_level(summary)
