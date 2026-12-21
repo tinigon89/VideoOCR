@@ -122,6 +122,22 @@ class TestBuildCues:
         assert cues[0].text == "你好。"
         assert cues[1].text == "再见"
 
+    def test_english_period_ends_the_cue(self):
+        # Ảnh chụp video Hsin: ba câu bị dồn vào một khối 5,6 giây.
+        cues = build_cues(words([" I", " miss", " my", " Granny.", " She", " wanted", " so",
+                                 " badly", " to", " see", " Lady", " Hsin.", " Me", " too."]))
+        assert [c.text for c in cues] == ["I miss my Granny.",
+                                          "She wanted so badly to see Lady Hsin.", "Me too."]
+
+    def test_abbreviations_do_not_end_the_cue(self):
+        cues = build_cues(words([" Mr.", " Smith", " met", " Dr.", " Who", " in", " the",
+                                 " U.S.", " today."]))
+        assert [c.text for c in cues] == ["Mr. Smith met Dr. Who in the U.S. today."]
+
+    def test_period_inside_number_does_not_end_the_cue(self):
+        cues = build_cues(words([" It", " costs", " 3.5", " dollars"]))
+        assert len(cues) == 1
+
     def test_english_words_join_with_spaces(self):
         cues = build_cues(words([" hello", " world"]))
         assert len(cues) == 1

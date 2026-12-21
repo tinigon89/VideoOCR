@@ -15,6 +15,12 @@ SENTENCE_END = "。！？!?…"
 # Dấu ngắt nhịp: chỉ ngắt khi khối đã tương đối dài.
 CLAUSE_END = "，、；：,;:"
 
+# Dấu chấm của chữ Latin cũng kết câu, trừ chữ viết tắt hay gặp trong lời thoại.
+# Không thêm "." vào SENTENCE_END vì chỗ bẻ dòng tiếng Trung sẽ cắt giữa số như 3.5.
+_ABBREVIATIONS = {"mr.", "mrs.", "ms.", "dr.", "st.", "jr.", "sr.", "prof.", "vs.",
+                  "etc.", "mt.", "no.", "gen.", "capt.", "lt.", "sgt.", "col."}
+_INITIALS = re.compile(r"^(?:[A-Za-z]\.){2,}$")
+
 MIN_CUE_DURATION = 0.3
 _SOFT_BREAK_RATIO = 0.6
 
@@ -172,6 +178,14 @@ def split_cue_by_length(cue: Cue, max_chars: int, max_lines: int = 2) -> list[Cu
     return out
 
 
+def _ends_latin_sentence(word: str) -> bool:
+    """Từ kết thúc bằng dấu chấm kết câu (không phải Mr., Dr., U.S.)."""
+    if not word.endswith("."):
+        return False
+    core = word.lstrip("\"'([“‘")
+    return core.lower() not in _ABBREVIATIONS and not _INITIALS.match(core)
+
+
 def build_cues(
     words: list[Word],
     max_chars_latin: int = 42,
@@ -215,7 +229,7 @@ def build_cues(
         if not stripped:
             continue
         tail = stripped[-1]
-        if tail in SENTENCE_END:
+        if tail in SENTENCE_END or _ends_latin_sentence(stripped):
             flush()
         elif tail in CLAUSE_END:
             current = join_words(buffer)
