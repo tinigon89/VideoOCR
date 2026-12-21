@@ -44,11 +44,12 @@ def test_speaker_file_disabled_when_detection_off(app):
     assert not app.chk_speaker_file.instate(["disabled"])
 
 
-def test_speaker_file_disabled_when_not_installed(tmp_path, monkeypatch):
-    window, application = make_app(tmp_path, monkeypatch, installed=False)
-    try:
-        assert application.chk_speaker_file.instate(["disabled"])
-        application.var_speakers.set(True)
-        assert application.chk_speaker_file.instate(["disabled"])
-    finally:
-        window.destroy()
+def test_speaker_file_disabled_when_not_installed(app):
+    # Dựng thêm cửa sổ Tk thứ tư trong cùng tiến trình hay làm Tcl hỏng, kéo theo
+    # test libmpv thật bị crash; nên giả lập "chưa cài" trên chính cửa sổ đang có.
+    assert app.speakers_installed is True
+    app.speakers_installed = False
+    app._sync_speaker_file()
+    assert app.chk_speaker_file.instate(["disabled"])
+    app.var_speakers.set(True)
+    assert app.chk_speaker_file.instate(["disabled"])

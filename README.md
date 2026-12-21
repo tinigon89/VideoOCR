@@ -30,11 +30,12 @@ Lần cài đầu tải khoảng 1–2 GB nên hơi lâu. Nếu máy chưa có P
 ### Cài thêm cho card NVIDIA
 
 Có card NVIDIA thì chạy thêm **`setup_gpu.bat`** một lần, sau `setup.bat`. Nó cài
-PyTorch bản CUDA, `audio-separator` và đổi `onnxruntime` sang bản GPU, tải về khoảng
-3 GB. Có nó thì được hai thứ:
+PyTorch bản CUDA, `audio-separator`, `pyannote.audio` và đổi `onnxruntime` sang bản GPU,
+tải về khoảng 3 GB. Có nó thì được ba thứ:
 
 - [Tách giọng khỏi nhạc nền](#tách-giọng-khỏi-nhạc-nền) trước khi nhận dạng.
 - [Đọc phụ đề trên hình](#đọc-phụ-đề-in-sẵn-trên-hình-ocr) bằng GPU, nhanh gấp khoảng 4 lần CPU.
+- [Nhận người nói](#nhận-người-nói) (giọng nam hay nữ) để AI dịch xưng hô đúng.
 
 Whisper thì không cần bước này, nó dùng card sẵn từ `setup.bat`. Chạy lại `setup.bat`
 sau này cũng không mất bản GPU: nó tự đổi `onnxruntime` về lại bản GPU.
@@ -192,6 +193,8 @@ tiếng Việt. Đổi chế độ thì bảng đổi luôn hai cột trạng th
 | **Lọc khoảng lặng (VAD)** | Bỏ qua đoạn không có tiếng nói. Nên để bật. |
 | **Nghe lại đoạn bị lọc** | Bộ lọc khoảng lặng hay tưởng lời thoại lẫn trong nhạc nền là nhạc, làm phụ đề hụt câu. Ô này cho Whisper nghe lại những quãng dài từ 6 giây trở lên chưa có chữ nào, cắt thành từng khúc 10 giây, và chỉ giữ câu nó nghe chắc chắn: câu bịa kiểu "字幕由 Amara.org 社群提供" hay "哼哼哼" lặp đi lặp lại bị bỏ. Tốn thêm vài giây mỗi video. Nên để bật. |
 | **Tách giọng khỏi nhạc nền** | Mặc định tắt. Tách giọng người ra khỏi nhạc nền bằng model BS-RoFormer rồi mới cho Whisper nghe. Cần card NVIDIA và cài thêm thư viện, xem [Tách giọng khỏi nhạc nền](#tách-giọng-khỏi-nhạc-nền). |
+| **Nhận người nói (giọng nam/nữ)** | Mặc định bật. Nghe xem câu nào do ai nói, giọng nam hay nữ, rồi báo cho AI dịch để chọn xưng hô. Cần cài thêm bằng `setup_gpu.bat`, xem [Nhận người nói](#nhận-người-nói). Chưa cài thì tự bỏ qua. |
+| **Lưu cho trình phát (.speakers.json)** | Mặc định bật. Giữ file `<video>.speakers.json` cạnh phụ đề để trình phát (như MC3D Player) đọc phụ đề bằng giọng nam hay nữ. Tắt thì file chỉ dùng lúc dịch rồi bị xoá cùng `.stt`. |
 | **Nhận dạng hết rồi mới dịch** | Mặc định tắt: nghe xong video nào thì dịch (hoặc biên tập) luôn video đó, Whisper nằm trên card suốt loạt. Bật thì nghe hết cả loạt trước, ghi .stt cho từng video, trả Whisper khỏi card, rồi mới dịch lần lượt. Nên bật khi dịch bằng LLM trên máy và card dưới 16 GB, xem [Card ít VRAM](#card-ít-vram-whisper-và-llm-cùng-chạy). |
 | **Lọc câu rác** | Xoá những câu quảng cáo Whisper hay bịa ra ở đoạn im lặng. Nên để bật. |
 | **Làm lại cả video đã xong** | Mặc định tắt, tức là video nào đã có phụ đề (hoặc .docx ở chế độ văn bản) thì bỏ qua. Nhờ vậy chạy lại giữa chừng không phải làm lại từ đầu. |
@@ -212,6 +215,80 @@ Không phải video nào cũng nghe tốt hơn. Model này làm ra để tách g
 cả tiếng hét, tiếng cười, và đôi khi làm méo lời thoại. Thử trước trên một video rồi so
 với bản không tách. Chưa cài thư viện hay tách hỏng giữa chừng thì app báo một dòng
 trong nhật ký rồi nhận dạng bản gốc như thường.
+
+### Nhận người nói
+
+Tiếng Anh và tiếng Trung không cho biết người nói là nam hay nữ, nên AI dịch hay mặc
+định là nam: một cô gái tự xưng "anh", "Thank you." thành "Cảm ơn anh". Ô **Nhận
+người nói (giọng nam/nữ)** ở trang Nhận dạng giọng nói sửa chuyện này:
+
+- Sau khi nhận dạng xong mỗi video, app tách âm thanh thành các lượt nói bằng
+  pyannote, rồi đo cao độ giọng của từng người để đoán nam hay nữ.
+- Mỗi câu phụ đề được gắn nhãn `N1`, `N2`… theo thứ tự xuất hiện, kèm giới tính.
+  Nhật ký ghi một dòng như `Người nói: 2 người (N1 nữ, N2 nam) · 8 giây`.
+- Khi dịch, AI thấy ai nói câu nào và được dặn chọn đại từ hợp giới tính người nói
+  lẫn người nghe. Nhãn tự động có thể sai ở đoạn có nhạc hoặc câu rất ngắn, nên AI
+  được dặn tin lời thoại khi hai bên mâu thuẫn. Ô **Hướng dẫn dịch** vẫn được ưu tiên hơn.
+- Khung Xem trước hiện nhãn mờ như `00:01 · N1 nữ` cạnh mốc giờ.
+- Chọn "Dịch bản .stt có sẵn" cũng dùng nhãn: có file nhãn thì dùng lại, chưa có thì
+  app tách audio từ video để nhận người nói rồi mới dịch.
+
+Cài bằng **`setup_gpu.bat`** (xem [Cài thêm cho card NVIDIA](#cài-thêm-cho-card-nvidia)).
+Lần chạy đầu app tải model khoảng 32 MB vào `models\nguoi-noi\`, không cần tài khoản
+Hugging Face. Trên card 12 GB, mỗi giờ video tốn thêm chừng 1–2 phút và khoảng 1,6 GB
+VRAM. Không có card NVIDIA thì chạy bằng CPU, chậm hơn. Chưa cài, hết VRAM hay lỗi gì
+khác thì app chỉ ghi một dòng cảnh báo và dịch như thường, không có nhãn.
+
+Muốn tắt hẳn thì bỏ ô này, hoặc thêm `--no-speakers` khi chạy dòng lệnh.
+
+Model là bản sao [Tinigon/pyannote-diarization-community-1](https://huggingface.co/Tinigon/pyannote-diarization-community-1)
+của [pyannote/speaker-diarization-community-1](https://huggingface.co/pyannote/speaker-diarization-community-1),
+giấy phép CC-BY-4.0, công của nhóm [pyannote.audio](https://github.com/pyannote/pyannote-audio).
+
+#### Định dạng .speakers.json (cho trình phát)
+
+Ô **Lưu cho trình phát** giữ file `<video>.speakers.json` cạnh `.srt` (ví dụ
+`phim.mp4` thì có `phim.speakers.json`). Trình phát như MC3D Player đọc file này để
+chọn giọng nam hay nữ khi đọc phụ đề, thậm chí mỗi người một giọng. Phiên bản 1:
+
+```json
+{
+  "version": 1,
+  "generator": "VideoOCR",
+  "model": "Tinigon/pyannote-diarization-community-1",
+  "speakers": {
+    "N1": {"gender": "female", "hz": 235, "seconds": 73.2},
+    "N2": {"gender": "male", "hz": 102, "seconds": 107.5},
+    "N3": {"gender": "unknown", "hz": 163, "seconds": 5.0}
+  },
+  "cues": [
+    {"start": 1.70, "end": 6.90, "speaker": "N1"},
+    {"start": 7.30, "end": 8.60, "speaker": null}
+  ]
+}
+```
+
+- Mã hoá UTF-8 không BOM. Số thời gian tính bằng giây, làm tròn 2 chữ số sau dấu
+  phẩy, đúng với mốc trong `.srt`.
+- `gender` chỉ có ba giá trị `male`, `female`, `unknown`.
+- `hz` là cao độ trung vị (số nguyên, có thể là `null`). `seconds` là tổng thời gian
+  nói của người đó.
+- `cues` xếp đúng thứ tự câu trong `.srt`: phần tử thứ i ứng với khối phụ đề thứ i.
+  `speaker` là `null` khi không gán được người.
+- Tên `N1`, `N2`… chỉ có nghĩa trong một video, đánh số theo thứ tự xuất hiện.
+
+Cách trình phát nên dùng:
+
+- Ghép theo số thứ tự câu. Nếu số câu khác số khối trong `.srt`, hoặc `start` lệch
+  quá 0,5 giây, thì ghép theo mốc thời gian: câu `.srt` lấy phần tử có khoảng thời
+  gian chồng lên nhiều nhất.
+- Không ghép được thì dùng giọng mặc định.
+- Gặp `version` lớn hơn 1 thì vẫn đọc các trường đã biết, bỏ qua trường lạ. Sau này
+  chỉ **thêm** trường, không đổi nghĩa trường cũ; muốn đổi nghĩa thì tăng `version`.
+
+App giữ file này khớp với `.srt`: nhận dạng lại thì ghi đè, lần nào ra `.srt` mới mà
+không nhận được người nói thì xoá file cũ. Video bị bỏ qua vì đã có phụ đề thì không
+đụng tới.
 
 ### Model lưu ở đâu
 
@@ -337,6 +414,9 @@ phim gia đình, tài liệu thuyết minh. Chọn mẫu rồi sửa lại cho h
 Hướng dẫn này được đánh dấu là **ưu tiên cao** trong lời nhắc, nên Gemini sẽ theo nó
 thay vì thói quen dịch mặc định. Các quy tắc giữ nguyên số dòng và mốc thời gian
 vẫn được áp dụng đầy đủ.
+
+Bật [Nhận người nói](#nhận-người-nói) thì AI còn biết câu nào do nam hay nữ nói, nên
+ít phải dặn chuyện ai xưng gì. Hướng dẫn ở ô này vẫn thắng khi hai bên khác nhau.
 
 ### Mốc thời gian có bị lệch không
 
@@ -560,6 +640,8 @@ videoocr.bat "D:\Phim" --auto-language --overwrite
 videoocr.bat "D:\Phim" --compute-type int8_float16 --batch-size 4
 videoocr.bat "D:\Phim" --no-gap-fill               REM không nghe lại đoạn bị lọc
 videoocr.bat "D:\Phim" --separate-vocals           REM tách giọng khỏi nhạc nền trước
+videoocr.bat "D:\Phim" --translate --no-speakers   REM không nhận người nói
+videoocr.bat "D:\Phim" --translate --no-speaker-file   REM nhận người nói nhưng không giữ .speakers.json
 videoocr.bat "D:\Phim" --translate --ai local --ai-after-all   REM nghe hết rồi mới dịch
 
 REM Đọc phụ đề in sẵn trên hình; vùng là trái,trên,rộng,cao theo tỉ lệ khung hình
@@ -648,6 +730,7 @@ videoocr/
   gpu.py          Dò card, driver, nạp DLL CUDA; đổi onnxruntime sang bản GPU
   transcriber.py  Bọc faster-whisper, nạp model một lần cho cả loạt
   separator.py    Tách giọng khỏi nhạc nền (audio-separator, tuỳ chọn)
+  speakers.py     Nhận người nói (pyannote) và giọng nam/nữ, ghi .speakers.json
   ocr.py          Đọc phụ đề in trên hình bằng RapidOCR (CPU hoặc GPU), gộp khung thành câu
   region_picker.py Hộp thoại khoanh vùng phụ đề trên khung hình
   dropping.py     Kéo thả thư mục, file từ Explorer vào cửa sổ
