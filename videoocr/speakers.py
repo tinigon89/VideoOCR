@@ -203,8 +203,16 @@ def save_file(path: Path, smap: SpeakerMap, cues: Sequence[Cue], model: str = MO
                  for i, cue in enumerate(cues)],
     }
     tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
-    os.replace(tmp, path)
+    try:
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+        os.replace(tmp, path)
+    except BaseException:
+        # Không để file .tmp lạ nằm lại cạnh video.
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
 
 
 def _realign(saved: list[tuple[float, float, str | None]], cues: Sequence[Cue]) -> list[str | None]:
@@ -300,16 +308,24 @@ class Diarizer:
         # pyannote mặc định gửi số liệu sử dụng về máy chủ của họ: tắt đi.
         os.environ.setdefault("PYANNOTE_METRICS_ENABLED", "false")
         try:
+            downloaded = False
             if not (self.model_dir / "config.yaml").exists():
-                self.log(f"Đang tải model nhận người nói (khoảng 32 MB) về {self.model_dir}")
-                from huggingface_hub import snapshot_download
-                self.model_dir.mkdir(parents=True, exist_ok=True)
-                snapshot_download(MODEL_REPO, local_dir=str(self.model_dir), token=False)
+                self._download()
+                downloaded = True
             import torch
             from pyannote.audio import Pipeline
-            pipeline = Pipeline.from_pretrained(str(self.model_dir))
-            if pipeline is None:
-                raise SpeakerError(f"Không đọc được model trong {self.model_dir}")
+            try:
+                pipeline = Pipeline.from_pretrained(str(self.model_dir))
+                if pipeline is None:
+                    raise SpeakerError(f"Không đọc được model trong {self.model_dir}")
+            except Exception:
+                if downloaded:
+                    raise
+                # Lần tải trước có thể bị ngắt giữa chừng: tải bù phần còn thiếu, thử lại một lần.
+                self._download()
+                pipeline = Pipeline.from_pretrained(str(self.model_dir))
+                if pipeline is None:
+                    raise SpeakerError(f"Không đọc được model trong {self.model_dir}")
             if torch.cuda.is_available():
                 pipeline.to(torch.device("cuda"))
                 self.device = "cuda"
@@ -320,6 +336,12 @@ class Diarizer:
         except Exception as exc:
             raise SpeakerError(_explain(exc, "Không nạp được model nhận người nói")) from exc
         self._pipeline = pipeline
+
+    def _download(self) -> None:
+        self.log(f"Đang tải model nhận người nói (khoảng 32 MB) về {self.model_dir}")
+        from huggingface_hub import snapshot_download
+        self.model_dir.mkdir(parents=True, exist_ok=True)
+        snapshot_download(MODEL_REPO, local_dir=str(self.model_dir), token=False)
 
     def detect(self, wav: Path, cues: Sequence[Cue]) -> SpeakerMap:
         self.load()
@@ -334,17 +356,24 @@ class Diarizer:
             raise
         except Exception as exc:
             raise SpeakerError(_explain(exc, "Lỗi khi tách người nói")) from exc
+        finally:
+            # Trả phần VRAM torch giữ lại (nhất là sau khi hết VRAM) cho Whisper dùng.
+            _empty_cuda_cache()
         return build_map(cues, turns, samples, rate)
 
     def unload(self) -> None:
         self._pipeline = None
         gc.collect()
-        try:
-            import torch
-            if torch.cuda.is_available():
-                torch.cuda.empty_cache()
-        except Exception:
-            pass
+        _empty_cuda_cache()
+
+
+def _empty_cuda_cache() -> None:
+    try:
+        import torch
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+    except Exception:
+        pass
 
 
 def _explain(exc: Exception, what: str) -> str:

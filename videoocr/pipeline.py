@@ -603,10 +603,27 @@ def _detect_speakers(
     return smap
 
 
-def _settle_speakers(video: Path, settings: Settings) -> None:
+def _drop_speaker_file(video: Path, emit: Emit) -> None:
+    """Xoá file nhãn của video. File bị khoá thì chỉ cảnh báo, không làm hỏng video."""
+    path = speakers_mod.path_for(video)
+    try:
+        path.unlink(missing_ok=True)
+    except OSError as exc:
+        emit(Event(kind="log", level="warn", message=f"Không xoá được {path.name}: {exc}"))
+
+
+def _settle_speakers(video: Path, settings: Settings, emit: Emit) -> None:
     """.stt vừa bị xoá hoặc vừa thành .srt: không giữ cho trình phát thì xoá file nhãn."""
     if not settings.speaker_export:
-        speakers_mod.path_for(video).unlink(missing_ok=True)
+        _drop_speaker_file(video, emit)
+
+
+def _saved_speakers(video: Path, cues: list[Cue],
+                    settings: Settings) -> "speakers_mod.SpeakerMap | None":
+    """Nhãn đã lưu, chỉ khi đang bật nhận người nói (tắt ô là không gửi nhãn cho AI)."""
+    if not settings.speaker_detection:
+        return None
+    return speakers_mod.load_file(speakers_mod.path_for(video), cues)
 
 
 def translate_existing(
@@ -674,7 +691,7 @@ def translate_existing(
                 found = None
                 cues = parse_srt(source.read_text(encoding=SRT_ENCODING))
                 if cues:
-                    found = speakers_mod.load_file(speakers_mod.path_for(video), cues)
+                    found = _saved_speakers(video, cues, settings)
                     if found is None and _wants_speakers(settings, True):
                         if not tried_diarizer:
                             tried_diarizer = True
@@ -685,7 +702,7 @@ def translate_existing(
                                        speakers=found)
                 if not settings.keep_stt:
                     source.unlink(missing_ok=True)
-                    _settle_speakers(video, settings)
+                    _settle_speakers(video, settings, emit)
             except Cancelled:
                 summary.cancelled = True
                 break
@@ -781,7 +798,7 @@ def _recognize(
                 job, index, pending, transcriber, settings, prompt, emit, cancel, diarizer)
         if found is None:
             # .stt mới mà lần này không có nhãn: file nhãn cũ (nếu có) đã lệch.
-            speakers_mod.path_for(job.video).unlink(missing_ok=True)
+            _drop_speaker_file(job.video, emit)
         _write_srt(cues, job.stt)
     else:
         # Lần chạy trước đã nhận dạng xong, chỉ dở ở bước sau. Đừng bắt GPU
@@ -830,19 +847,19 @@ def _finish_one(
     if translator is None:
         # Không dịch thì bản nguyên ngữ chính là bản cuối cùng.
         _promote(job.stt, job.srt, cues)
-        _settle_speakers(job.video, settings)
+        _settle_speakers(job.video, settings, emit)
         line = f"{job.srt.name} - {count} khối ({detected or 'không rõ'})"
     else:
         emit(Event(kind="translating", index=index + 1, path=job.video,
                    message=f"Đang dịch {job.stt.name} sang tiếng Việt..."))
         try:
-            found = speakers_mod.load_file(speakers_mod.path_for(job.video), cues)
+            found = _saved_speakers(job.video, cues, settings)
             _translate_srt(job.stt, job.srt, translator, settings, emit, cancel, speakers=found)
             translated = "done"
             line = f"{job.srt.name} - {count} khối, đã dịch từ {detected or 'không rõ'}"
             if not settings.keep_stt:
                 job.stt.unlink(missing_ok=True)
-                _settle_speakers(job.video, settings)
+                _settle_speakers(job.video, settings, emit)
         except Cancelled:
             raise
         except Exception as exc:
@@ -905,9 +922,9 @@ def _transcribe_one(
         if not cues:
             raise RuntimeError("Không nhận ra câu thoại nào (video có thể không có tiếng nói).")
         found = None
-        if diarizer is not None:
-            if cancel.is_set():
-                raise Cancelled()
+        # Đã bấm Dừng thì bỏ qua nhận người nói nhưng vẫn trả câu về để ghi .stt:
+        # lần sau chạy tiếp không phải nghe lại, và nhận người nói ở nhánh dùng lại .stt.
+        if diarizer is not None and not cancel.is_set():
             found = _detect_speakers(diarizer, job.video, cues, emit, wav=wav)
     finally:
         wav.unlink(missing_ok=True)

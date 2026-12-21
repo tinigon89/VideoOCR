@@ -317,3 +317,61 @@ def test_real_male_female_dialogue(tmp_path):
     genders = [smap.speakers[s].gender for s in smap.cues]
     assert genders == ["male", "female", "male", "female"]
     assert smap.cues[0] == smap.cues[2] and smap.cues[1] == smap.cues[3] != smap.cues[0]
+
+
+# --- Sửa sau khi soát ---
+
+def test_detect_empties_cuda_cache_even_after_oom(tmp_path, monkeypatch):
+    torch = pytest.importorskip("torch")
+    write_wav(tmp_path / "a.wav", sine(200, 1.0))
+    emptied = []
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "empty_cache", lambda: emptied.append(1))
+    diarizer = speakers.Diarizer(tmp_path)
+
+    def boom(_):
+        raise torch.cuda.OutOfMemoryError("CUDA out of memory")
+
+    diarizer._pipeline = boom
+    with pytest.raises(speakers.SpeakerError):
+        diarizer.detect(tmp_path / "a.wav", [Cue(0, 1, "a")])
+    assert emptied
+
+
+def test_save_failure_leaves_no_tmp_file(tmp_path, monkeypatch):
+    smap = SpeakerMap({"N1": Speaker("female", 230, 1.0)}, ["N1"])
+
+    def broken(src, dst):
+        raise PermissionError("đang bị khoá")
+
+    monkeypatch.setattr(speakers.os, "replace", broken)
+    with pytest.raises(PermissionError):
+        speakers.save_file(tmp_path / "p.speakers.json", smap, [Cue(0, 1, "a")])
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_broken_model_folder_is_downloaded_again(tmp_path, monkeypatch):
+    import sys
+    import types
+    import huggingface_hub
+    pytest.importorskip("torch")
+    (tmp_path / "config.yaml").write_text("dở dang", encoding="utf-8")
+    monkeypatch.setattr(speakers, "available", lambda: True)
+    downloads = []
+    monkeypatch.setattr(huggingface_hub, "snapshot_download",
+                        lambda repo, local_dir, token: downloads.append((repo, token)))
+    attempts = []
+
+    class FakePipeline:
+        @staticmethod
+        def from_pretrained(path):
+            attempts.append(path)
+            if len(attempts) == 1:
+                raise FileNotFoundError("thiếu segmentation/pytorch_model.bin")
+            return types.SimpleNamespace(to=lambda device: None)
+
+    monkeypatch.setitem(sys.modules, "pyannote.audio", types.SimpleNamespace(Pipeline=FakePipeline))
+    diarizer = speakers.Diarizer(tmp_path)
+    diarizer.load()
+    assert diarizer.loaded and len(attempts) == 2
+    assert downloads == [(speakers.MODEL_REPO, False)]

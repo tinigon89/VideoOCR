@@ -1298,3 +1298,79 @@ class TestSpeakersTranslateExisting:
         pipeline.translate_existing(translating_settings(folder))
         assert not (folder / "phim1.stt").exists()
         assert (folder / "phim1.speakers.json").exists()
+
+
+class TestSpeakerReviewFixes:
+    def test_cancel_after_whisper_keeps_the_stt(self, diar, stub_translator, folder, monkeypatch):
+        cancel = threading.Event()
+        original = FakeTranscriber.transcribe
+
+        def transcribe(self, wav, **kwargs):
+            result = original(self, wav, **kwargs)
+            cancel.set()          # bấm Dừng lúc Whisper đang lấp khoảng lặng
+            return result
+
+        monkeypatch.setattr(FakeTranscriber, "transcribe", transcribe)
+        summary = pipeline.run(translating_settings(folder), cancel=cancel)
+        assert summary.cancelled
+        assert (folder / "phim1.stt").exists()
+        assert FakeDiarizer.instances[0].detected == []
+
+    def test_detection_off_does_not_send_saved_labels(self, diar, stub_translator, folder):
+        from videoocr import speakers
+        from videoocr.subtitle import Cue
+        (folder / "phim1.stt").write_text("1\n00:00:01,000 --> 00:00:02,000\n你好\n",
+                                          encoding="utf-8-sig")
+        smap = speakers.SpeakerMap({"N1": speakers.Speaker("male", 100, 1.0)}, ["N1"])
+        speakers.save_file(folder / "phim1.speakers.json", smap, [Cue(1, 2, "你好")])
+        pipeline.translate_existing(translating_settings(folder, speaker_detection=False))
+        assert stub_translator["instance"].speakers_seen == [None]
+        assert (folder / "phim1.speakers.json").exists()
+
+    def test_resume_with_detection_off_does_not_send_saved_labels(self, diar, stub_translator,
+                                                                  folder):
+        from videoocr import speakers
+        from videoocr.subtitle import Cue
+        (folder / "phim1.stt").write_text("1\n00:00:01,000 --> 00:00:02,000\n你好\n",
+                                          encoding="utf-8-sig")
+        smap = speakers.SpeakerMap({"N1": speakers.Speaker("male", 100, 1.0)}, ["N1"])
+        speakers.save_file(folder / "phim1.speakers.json", smap, [Cue(1, 2, "你好")])
+        pipeline.run(translating_settings(folder, speaker_detection=False))
+        assert stub_translator["instance"].speakers_seen[0] is None
+
+    def test_locked_speaker_file_does_not_fail_video(self, diar, stub_translator, folder,
+                                                     monkeypatch):
+        import pathlib
+        real_unlink = pathlib.Path.unlink
+
+        def unlink(self, missing_ok=False):
+            if self.name.endswith(".speakers.json"):
+                raise PermissionError("đang bị khoá")
+            return real_unlink(self, missing_ok=missing_ok)
+
+        monkeypatch.setattr(pathlib.Path, "unlink", unlink)
+        (folder / "phim1.speakers.json").write_text('{"version": 1}', encoding="utf-8")
+        events = []
+        summary = pipeline.run(translating_settings(folder, speaker_detection=False,
+                                                    speaker_export=False), events.append)
+        assert len(summary.done) == 2 and not summary.failed
+        assert "VI:" in (folder / "phim1.srt").read_text(encoding="utf-8-sig")
+        assert any(e.level == "warn" and "phim1.speakers.json" in e.message for e in events)
+        done = [e for e in events if e.kind == "file_done"]
+        assert all(e.translated == "done" for e in done)
+
+    def test_locked_file_on_settle_keeps_translation_done(self, diar, stub_translator, folder,
+                                                          monkeypatch):
+        import pathlib
+        real_unlink = pathlib.Path.unlink
+
+        def unlink(self, missing_ok=False):
+            if self.name.endswith(".speakers.json"):
+                raise PermissionError("đang bị khoá")
+            return real_unlink(self, missing_ok=missing_ok)
+
+        monkeypatch.setattr(pathlib.Path, "unlink", unlink)
+        events = []
+        pipeline.run(translating_settings(folder, speaker_export=False), events.append)
+        done = [e for e in events if e.kind == "file_done"]
+        assert len(done) == 2 and all(e.translated == "done" for e in done)
