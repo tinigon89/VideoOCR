@@ -13,3 +13,4 @@ def no_real_player(request, monkeypatch):
 
 def pytest_configure(config):
     config.addinivalue_line("markers", "real_player: dùng libmpv thật nếu máy có")
+    config.addinivalue_line("markers", "real_speakers: dùng pyannote thật nếu máy có")

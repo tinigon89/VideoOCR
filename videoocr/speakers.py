@@ -9,11 +9,14 @@ Kết quả được gửi cho AI dịch để chọn xưng hô, và được gh
 
 from __future__ import annotations
 
+import gc
+import importlib.util
 import json
 import os
+import wave
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Sequence
+from typing import Callable, Sequence
 
 import numpy as np
 
@@ -23,6 +26,9 @@ MALE = "male"
 FEMALE = "female"
 UNKNOWN = "unknown"
 GENDER_VI = {MALE: "nam", FEMALE: "nữ", UNKNOWN: "chưa rõ"}
+
+MODEL_FOLDER = "nguoi-noi"
+INSTALL_HINT = "Chạy setup_gpu.bat để cài thư viện nhận người nói."
 
 SUFFIX = ".speakers.json"
 MODEL_REPO = "Tinigon/pyannote-diarization-community-1"
@@ -246,3 +252,102 @@ def preview_labels(video: Path, cues: Sequence[Cue]) -> list[str | None] | None:
     if smap is None:
         return None
     return [smap.short_for(i) for i in range(len(cues))]
+
+
+# --- Tách người nói bằng pyannote ---
+
+class SpeakerError(RuntimeError):
+    pass
+
+
+def available() -> bool:
+    """Đã cài đủ thư viện nhận người nói chưa (không import, cho nhanh)."""
+    return all(importlib.util.find_spec(name) is not None
+               for name in ("torch", "pyannote.audio"))
+
+
+def read_wav(path: Path) -> tuple[np.ndarray, int]:
+    """WAV PCM 16 bit thành mảng float32 trong khoảng -1..1 (gộp về mono)."""
+    with wave.open(str(path), "rb") as f:
+        if f.getsampwidth() != 2:
+            raise SpeakerError(f"WAV phải là PCM 16 bit: {path.name}")
+        channels, rate = f.getnchannels(), f.getframerate()
+        raw = f.readframes(f.getnframes())
+    samples = np.frombuffer(raw, dtype="<i2").astype(np.float32) / 32768.0
+    if channels > 1:
+        samples = samples.reshape(-1, channels).mean(axis=1)
+    return samples, rate
+
+
+class Diarizer:
+    """Giữ pipeline pyannote trên card suốt một loạt video."""
+
+    def __init__(self, model_dir: Path, log: Callable[[str], None] | None = None):
+        self.model_dir = Path(model_dir)
+        self.log = log or (lambda _msg: None)
+        self.device = "cpu"
+        self._pipeline = None
+
+    @property
+    def loaded(self) -> bool:
+        return self._pipeline is not None
+
+    def load(self) -> None:
+        if self._pipeline is not None:
+            return
+        if not available():
+            raise SpeakerError("Chưa cài thư viện nhận người nói. " + INSTALL_HINT)
+        # pyannote mặc định gửi số liệu sử dụng về máy chủ của họ: tắt đi.
+        os.environ.setdefault("PYANNOTE_METRICS_ENABLED", "false")
+        try:
+            if not (self.model_dir / "config.yaml").exists():
+                self.log(f"Đang tải model nhận người nói (khoảng 32 MB) về {self.model_dir}")
+                from huggingface_hub import snapshot_download
+                self.model_dir.mkdir(parents=True, exist_ok=True)
+                snapshot_download(MODEL_REPO, local_dir=str(self.model_dir), token=False)
+            import torch
+            from pyannote.audio import Pipeline
+            pipeline = Pipeline.from_pretrained(str(self.model_dir))
+            if pipeline is None:
+                raise SpeakerError(f"Không đọc được model trong {self.model_dir}")
+            if torch.cuda.is_available():
+                pipeline.to(torch.device("cuda"))
+                self.device = "cuda"
+            else:
+                self.device = "cpu"
+        except SpeakerError:
+            raise
+        except Exception as exc:
+            raise SpeakerError(_explain(exc, "Không nạp được model nhận người nói")) from exc
+        self._pipeline = pipeline
+
+    def detect(self, wav: Path, cues: Sequence[Cue]) -> SpeakerMap:
+        self.load()
+        try:
+            import torch
+            samples, rate = read_wav(wav)
+            out = self._pipeline({"waveform": torch.from_numpy(samples)[None], "sample_rate": rate})
+            ann = getattr(out, "speaker_diarization", out)
+            turns = [(float(seg.start), float(seg.end), str(label))
+                     for seg, _, label in ann.itertracks(yield_label=True)]
+        except SpeakerError:
+            raise
+        except Exception as exc:
+            raise SpeakerError(_explain(exc, "Lỗi khi tách người nói")) from exc
+        return build_map(cues, turns, samples, rate)
+
+    def unload(self) -> None:
+        self._pipeline = None
+        gc.collect()
+        try:
+            import torch
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+        except Exception:
+            pass
+
+
+def _explain(exc: Exception, what: str) -> str:
+    if type(exc).__name__ == "OutOfMemoryError" or "out of memory" in str(exc).lower():
+        return "Hết VRAM khi tách người nói, video này dịch không có nhãn."
+    return f"{what}: {exc}"

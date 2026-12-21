@@ -170,3 +170,150 @@ def test_preview_labels(tmp_path):
     smap = SpeakerMap({"N1": Speaker("female", 230, 1.0)}, ["N1", None])
     speakers.save_file(speakers.path_for(video), smap, cues)
     assert speakers.preview_labels(video, cues) == ["N1 nữ", None]
+
+
+# --- Diarizer (bọc pyannote) ---
+
+def write_wav(path, samples, rate=16000):
+    import wave
+    pcm = (np.clip(samples, -1, 1) * 32767).astype("<i2").tobytes()
+    with wave.open(str(path), "wb") as f:
+        f.setnchannels(1)
+        f.setsampwidth(2)
+        f.setframerate(rate)
+        f.writeframes(pcm)
+
+
+def test_available_false_without_pyannote(monkeypatch):
+    real = importlib.util.find_spec
+    monkeypatch.setattr(importlib.util, "find_spec",
+                        lambda n, *a: None if n == "pyannote.audio" else real(n, *a))
+    assert speakers.available() is False
+
+
+def test_read_wav_roundtrip(tmp_path):
+    write_wav(tmp_path / "a.wav", sine(200, 0.5))
+    samples, rate = speakers.read_wav(tmp_path / "a.wav")
+    assert rate == 16000 and samples.dtype == np.float32
+    assert len(samples) == 8000 and 0.28 < np.abs(samples).max() <= 0.31
+
+
+def test_detect_without_library_raises_speaker_error(monkeypatch, tmp_path):
+    monkeypatch.setattr(speakers, "available", lambda: False)
+    with pytest.raises(speakers.SpeakerError, match="setup_gpu.bat"):
+        speakers.Diarizer(tmp_path).load()
+
+
+def test_oom_becomes_speaker_error(tmp_path):
+    torch = pytest.importorskip("torch")
+    write_wav(tmp_path / "a.wav", sine(200, 1.0))
+    diarizer = speakers.Diarizer(tmp_path)
+
+    def boom(_):
+        raise torch.cuda.OutOfMemoryError("CUDA out of memory")
+
+    diarizer._pipeline = boom
+    with pytest.raises(speakers.SpeakerError, match="Hết VRAM"):
+        diarizer.detect(tmp_path / "a.wav", [Cue(0, 1, "a")])
+
+
+def test_pipeline_error_becomes_speaker_error(tmp_path):
+    pytest.importorskip("torch")
+    write_wav(tmp_path / "a.wav", sine(200, 1.0))
+    diarizer = speakers.Diarizer(tmp_path)
+
+    def boom(_):
+        raise ValueError("hỏng")
+
+    diarizer._pipeline = boom
+    with pytest.raises(speakers.SpeakerError, match="hỏng"):
+        diarizer.detect(tmp_path / "a.wav", [Cue(0, 1, "a")])
+
+
+def test_detect_uses_pipeline_output(tmp_path):
+    pytest.importorskip("torch")
+    write_wav(tmp_path / "a.wav", np.concatenate([sine(210, 2), sine(110, 2)]))
+    seen = {}
+
+    class Segment:
+        def __init__(self, start, end):
+            self.start, self.end = start, end
+
+    class Annotation:
+        def itertracks(self, yield_label=False):
+            yield Segment(0, 2), "A", "SPEAKER_05"
+            yield Segment(2, 4), "B", "SPEAKER_02"
+
+    class Output:
+        speaker_diarization = Annotation()
+
+    def pipe(inp):
+        seen["shape"] = tuple(inp["waveform"].shape)
+        seen["rate"] = inp["sample_rate"]
+        return Output()
+
+    diarizer = speakers.Diarizer(tmp_path)
+    diarizer._pipeline = pipe
+    smap = diarizer.detect(tmp_path / "a.wav", [Cue(0.2, 1.8, "a"), Cue(2.2, 3.8, "b")])
+    assert seen == {"shape": (1, 64000), "rate": 16000}
+    assert smap.cues == ["N1", "N2"]
+    assert smap.speakers["N1"].gender == "female" and smap.speakers["N2"].gender == "male"
+
+
+VOICE_SCRIPT = r"""
+Add-Type -AssemblyName System.Speech
+$s = New-Object System.Speech.Synthesis.SpeechSynthesizer
+$fmt = New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo(16000, [System.Speech.AudioFormat.AudioBitsPerSample]::Sixteen, [System.Speech.AudioFormat.AudioChannel]::Mono)
+$s.SelectVoice($args[0])
+$s.SetOutputToWaveFile($args[1], $fmt)
+$s.Speak($args[2])
+$s.Dispose()
+"""
+
+LINES = [
+    ("Microsoft David Desktop", "I have been waiting for you all morning, where were you hiding?"),
+    ("Microsoft Zira Desktop", "I was at the market buying bread and fresh fruit for our dinner tonight."),
+    ("Microsoft David Desktop", "You should have told me before leaving, I was getting very worried."),
+    ("Microsoft Zira Desktop", "I am sorry, next time I will leave a note on the kitchen table for you."),
+]
+
+
+@pytest.mark.real_speakers
+def test_real_male_female_dialogue(tmp_path):
+    import shutil
+    import subprocess
+    from videoocr.config import default_model_dir
+
+    if not speakers.available():
+        pytest.skip("chưa cài pyannote")
+    models = default_model_dir() / speakers.MODEL_FOLDER
+    if not (models / "config.yaml").exists():
+        pytest.skip("chưa tải model nhận người nói")
+    shell = shutil.which("powershell")
+    if shell is None:
+        pytest.skip("không có PowerShell")
+    script = tmp_path / "say.ps1"
+    script.write_text(VOICE_SCRIPT, encoding="utf-8")
+    parts, cues, t = [], [], 0.0
+    gap = np.zeros(8000, dtype=np.float32)
+    for i, (voice, text) in enumerate(LINES):
+        out = tmp_path / f"{i}.wav"
+        done = subprocess.run([shell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+                               str(script), voice, str(out), text], capture_output=True)
+        if done.returncode != 0 or not out.exists():
+            pytest.skip(f"thiếu giọng {voice}")
+        samples, rate = speakers.read_wav(out)
+        cues.append(Cue(t, t + len(samples) / rate, text))
+        parts += [samples, gap]
+        t += (len(samples) + len(gap)) / rate
+    wav = tmp_path / "dialogue.wav"
+    write_wav(wav, np.concatenate(parts))
+
+    diarizer = speakers.Diarizer(models)
+    try:
+        smap = diarizer.detect(wav, cues)
+    finally:
+        diarizer.unload()
+    genders = [smap.speakers[s].gender for s in smap.cues]
+    assert genders == ["male", "female", "male", "female"]
+    assert smap.cues[0] == smap.cues[2] and smap.cues[1] == smap.cues[3] != smap.cues[0]

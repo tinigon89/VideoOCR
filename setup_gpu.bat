@@ -6,9 +6,10 @@ echo ==========================================
 echo   VideoOCR - Cai them cho card NVIDIA
 echo ==========================================
 echo.
-echo Cai PyTorch ban CUDA, audio-separator va onnxruntime-gpu cho hai viec:
+echo Cai PyTorch ban CUDA, audio-separator, pyannote va onnxruntime-gpu cho ba viec:
 echo   - Tach giong khoi nhac nen truoc khi nhan dang
 echo   - Doc phu de tren hinh (OCR) bang GPU, nhanh gap khoang 4 lan CPU
+echo   - Nhan nguoi noi (giong nam/nu) de AI dich xung ho dung
 echo Se tai ve khoang 3 GB. Can card NVIDIA, driver tu 570 tro len.
 echo.
 
@@ -20,10 +21,10 @@ if not exist "%PY%" (
 )
 
 echo [..] Dang cai PyTorch ban CUDA 12.8
-"%PY%" -m pip install --no-cache-dir torch torchvision --index-url https://download.pytorch.org/whl/cu128
+"%PY%" -m pip install --no-cache-dir torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu128
 if errorlevel 1 goto fail
 
-echo [..] Dang cai audio-separator
+echo [..] Dang cai audio-separator va pyannote
 "%PY%" -m pip install -r requirements-gpu.txt
 if errorlevel 1 goto fail
 
@@ -35,6 +36,7 @@ if errorlevel 1 goto fail
 echo.
 echo [OK] Xong. OCR tu dung GPU. Tach nen thi bat o "Tach giong khoi nhac nen"
 echo      o trang Nhan dang giong noi; lan dau app tai model BS-RoFormer (khoang 640 MB).
+echo      Nhan nguoi noi bat san; lan dau app tai model nhan nguoi noi (khoang 32 MB).
 pause
 exit /b 0
 
