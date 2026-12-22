@@ -31,9 +31,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--beam-size", type=int)
     parser.add_argument("--no-recursive", action="store_true", help="Không quét thư mục con")
     parser.add_argument("--overwrite", action="store_true", help="Ghi đè file .srt đã có")
-    parser.add_argument("--no-vad", action="store_true", help="Tắt lọc khoảng lặng")
+    parser.add_argument("--no-vad", action="store_true",
+                        help="Tắt lọc khoảng lặng: cắt âm thanh đều mỗi 20 giây, không nghe lại chỗ sót")
     parser.add_argument("--no-gap-fill", action="store_true",
-                        help="Không nghe lại những quãng dài bộ lọc khoảng lặng bỏ qua")
+                        help="Bỏ qua những đoạn bộ lọc khoảng lặng cho là chỉ có nhạc")
     parser.add_argument("--ocr", action="store_true",
                         help="Đọc phụ đề in sẵn trên hình thay vì nghe tiếng")
     parser.add_argument("--ocr-region", metavar="X,Y,R,C",

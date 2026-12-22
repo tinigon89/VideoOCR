@@ -4,6 +4,8 @@ Quét cả thư mục video, nhận dạng giọng nói trong audio rồi làm m
 
 - **Phụ đề** — xuất file `.srt` nằm cạnh từng video, có thể dịch sang tiếng Việt.
   Video đã có phụ đề in sẵn trên hình thì app đọc thẳng chữ đó (OCR) thay vì nghe.
+  App nhận ra câu nào do ai nói, giọng nam hay nữ, và đang nói với ai, để AI dịch
+  xưng hô đúng ("Cảm ơn chị" thay vì "Cảm ơn anh").
 - **Văn bản** — chép lời ra `.txt`, nhờ AI sửa chính tả và chia đoạn, rồi xuất một
   file Word `.docx` trình bày sẵn, có trang tóm tắt ý chính ở cuối.
 
@@ -200,6 +202,28 @@ tiếng Việt. Đổi chế độ thì bảng đổi luôn hai cột trạng th
 | **Làm lại cả video đã xong** | Mặc định tắt, tức là video nào đã có phụ đề (hoặc .docx ở chế độ văn bản) thì bỏ qua. Nhờ vậy chạy lại giữa chừng không phải làm lại từ đầu. |
 | **Thư mục model** | Nơi tải và lưu model. Để trống là dùng `models\` cạnh app. |
 
+### Cách app nghe một video
+
+Video có nhạc nền to (phim hoạt hình, cinematic game, phim ngắn) là chỗ Whisper dễ
+hụt câu nhất. App nghe mỗi video như sau:
+
+1. Bộ lọc khoảng lặng (VAD) đánh dấu những quãng nó nghe thấy tiếng người.
+2. Whisper nghe **trọn** âm thanh, chia thành từng đoạn: đoạn có lời dài tối đa 20
+   giây, cắt ở giữa quãng lặng để không cắt ngang câu; đoạn VAD cho là chỉ có nhạc cắt
+   nhỏ 10 giây.
+3. Câu nằm trong quãng VAD nghe thấy tiếng người thì giữ. Câu ở chỗ VAD không thấy gì
+   phải qua bộ lọc câu bịa: bỏ câu Whisper nghe không chắc, câu rác kiểu "Thank you."
+   giữa đoạn nhạc, câu lặp đi lặp lại.
+4. Chỗ VAD nghe thấy tiếng người mà Whisper không ra chữ nào (từ 1,5 giây) thì được
+   nghe lại riêng, không dùng câu mồi. Whisper thỉnh thoảng bỏ qua cả nửa đoạn, nhất
+   là khi có câu mồi tiếng Trung, và lượt này vá lại.
+
+VAD không vứt đi phần nào của âm thanh, nên **cứ để bật** cả *Lọc khoảng lặng* lẫn
+*Nghe lại đoạn bị lọc*. Đo trên 7 video thử (cinematic, phim ngắn tiếng Trung, phim
+Mỹ): bật VAD ra 3072 chữ, tắt VAD ra 2852 chữ. Phần mất khi tắt là lời thoại thật,
+như cả đoạn mở đầu một phim ngắn, vì không còn ai chỉ chỗ cắt và chỗ cần nghe lại.
+Tắt VAD chỉ đáng thử khi một video cụ thể vẫn hụt câu lúc bật.
+
 ### Tách giọng khỏi nhạc nền
 
 Tuỳ chọn này không cài sẵn vì nặng: chạy **`setup_gpu.bat`** một lần (xem
@@ -289,6 +313,10 @@ Cách trình phát nên dùng:
 - Không ghép được thì dùng giọng mặc định.
 - Gặp `version` lớn hơn 1 thì vẫn đọc các trường đã biết, bỏ qua trường lạ. Sau này
   chỉ **thêm** trường, không đổi nghĩa trường cũ; muốn đổi nghĩa thì tăng `version`.
+
+Người nghe (câu đang nói với ai) không nằm trong file: app tính lại từ thứ tự người
+nói mỗi lần dịch. Trình phát cần thì tự suy theo cùng cách: người khác nói ngay
+trước hoặc ngay sau, cách không quá 5 giây.
 
 App giữ file này khớp với `.srt`: nhận dạng lại thì ghi đè, lần nào ra `.srt` mới mà
 không nhận được người nói thì xoá file cũ. Video bị bỏ qua vì đã có phụ đề thì không
@@ -642,7 +670,8 @@ videoocr.bat "D:\Phim" --language zh --chinese s        REM tiếng Trung, ra gi
 videoocr.bat "D:\Phim" --language en --model distil-large-v3
 videoocr.bat "D:\Phim" --auto-language --overwrite
 videoocr.bat "D:\Phim" --compute-type int8_float16 --batch-size 4
-videoocr.bat "D:\Phim" --no-gap-fill               REM không nghe lại đoạn bị lọc
+videoocr.bat "D:\Phim" --no-gap-fill               REM bỏ qua đoạn bộ lọc cho là chỉ có nhạc
+videoocr.bat "D:\Phim" --no-vad                    REM tắt lọc khoảng lặng, cắt đều mỗi 20 giây
 videoocr.bat "D:\Phim" --separate-vocals           REM tách giọng khỏi nhạc nền trước
 videoocr.bat "D:\Phim" --translate --no-speakers   REM không nhận người nói
 videoocr.bat "D:\Phim" --translate --no-speaker-file   REM nhận người nói nhưng không giữ .speakers.json
@@ -699,9 +728,22 @@ chạy được không, và cập nhật driver lên bản mới.
 **Phụ đề có những câu lạ kiểu "请不吝点赞订阅转发打赏".** Đó là câu rác Whisper học từ
 phụ đề YouTube. Bật *Lọc câu rác* và *Lọc khoảng lặng*.
 
-**Phụ đề thiếu câu, nhất là đoạn có nhạc nền.** Bộ lọc khoảng lặng tưởng đó là nhạc nên
-bỏ qua. Bật *Nghe lại đoạn bị lọc* (trang Nhận dạng giọng nói), rồi chạy lại video đó
-với ô *Làm lại cả video đã xong* được tích.
+**Phụ đề thiếu câu, nhất là đoạn có nhạc nền.** Kiểm tra theo thứ tự:
+
+1. *Ngôn ngữ nói* có đúng không. Chọn sai là nguyên nhân hụt câu hay gặp nhất; nhật ký
+   có dòng cảnh báo khi video nghe như tiếng khác.
+2. *Lọc khoảng lặng* và *Nghe lại đoạn bị lọc* (trang Nhận dạng giọng nói) đều bật.
+   Xem [Cách app nghe một video](#cách-app-nghe-một-video).
+3. Vẫn hụt thì thử *Tách giọng khỏi nhạc nền*, hoặc thử tắt *Lọc khoảng lặng* cho
+   riêng video đó.
+
+Chạy lại với ô *Làm lại cả video đã xong* được tích. Phụ đề làm bằng bản cũ (trước
+tháng 12/2026) hay bị vụn thành khối một chữ kiểu "Once" / "upon a time"; chạy lại là
+hết.
+
+**Phụ đề tiếng Trung dính liền, không có dấu câu.** Chọn *Ngôn ngữ nói* là tiếng Trung
+thay vì tự phát hiện. Khi đó app mới dùng câu mồi `以下是普通话的句子。` buộc Whisper
+chấm câu, và bộ cắt dòng dựa vào dấu câu để ngắt.
 
 **OCR báo "Không đọc được dòng phụ đề nào".** Vùng khoanh chưa trúng phụ đề, hoặc
 Ngôn ngữ nói không khớp chữ trên hình (chọn tiếng Anh cho phụ đề Trung chẳng hạn).
@@ -732,7 +774,7 @@ videoocr/
   scanner.py      Quét thư mục, quyết định video và file văn bản nào cần làm
   audio.py        Gọi ffmpeg tách audio ra WAV 16kHz mono
   gpu.py          Dò card, driver, nạp DLL CUDA; đổi onnxruntime sang bản GPU
-  transcriber.py  Bọc faster-whisper, nạp model một lần cho cả loạt
+  transcriber.py  Bọc faster-whisper: chia đoạn theo quãng lặng, lọc câu bịa, nghe lại chỗ sót
   separator.py    Tách giọng khỏi nhạc nền (audio-separator, tuỳ chọn)
   speakers.py     Nhận người nói (pyannote) và giọng nam/nữ, ghi .speakers.json
   ocr.py          Đọc phụ đề in trên hình bằng RapidOCR (CPU hoặc GPU), gộp khung thành câu

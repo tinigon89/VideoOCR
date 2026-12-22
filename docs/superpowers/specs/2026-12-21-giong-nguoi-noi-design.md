@@ -1,6 +1,6 @@
 # Nhận người nói và giọng nam/nữ để AI dịch xưng hô đúng
 
-Ngày: 2026-12-21. Trạng thái: chờ duyệt.
+Ngày: 2026-12-21. Trạng thái: đã làm. Bổ sung đoán người nghe ngày 2026-12-22 (commit 543fda5), xem cuối tài liệu.
 
 ## Vì sao làm
 
@@ -237,6 +237,16 @@ Có nhãn thì:
   - Chạy đoạn Gemini Man 15 phút. Nhãn Henry/Danny đúng như bảng ở trên.
   - Mở một `.speakers.json` vừa ghi, đối chiếu vài câu với `.srt` cùng tên: cùng số câu, cùng mốc thời gian.
   - Chỉ đọc file trong ổ J. Mọi file sinh ra đặt trong thư mục tạm.
+
+## Bổ sung sau khi làm: đoán người nghe (2026-12-22)
+
+Quy tắc "người nghe thường là người nói ngay trước hoặc ngay sau" để AI tự suy chưa đủ. Nên app tự đoán và gửi kèm từng câu.
+
+- `speakers.addressees(cues, labels, speakers)` đi lùi và đi tới từ mỗi câu, bỏ qua câu cùng người nói và câu không nhãn, dừng khi hai câu liền nhau cách quá `LISTENER_GAP` = 5 giây. Người khác gặp đầu tiên mỗi phía là ứng viên.
+- Hai phía cùng một người, hoặc chỉ một phía có: lấy người đó. Hai phía là hai người khác nhau: cùng giới thì lấy người phía trước, khác giới thì không đoán (không gửi gì còn hơn gửi sai).
+- `SpeakerMap.listeners` song song với `labels`; `listener_label(i)` trả `N2 (nam)`. Cả `build_map` lẫn `load_file` đều tính, nên `.speakers.json` không đổi định dạng.
+- Mỗi dòng gửi AI có thêm `"nguoi_nghe": "N2 (nam)"` khi đoán được. Prompt có thêm một quy tắc giải thích trường này, chỉ khi có ít nhất một câu có người nghe; không có thì prompt không nhắc tới `nguoi_nghe`.
+- Kết quả trên Gemini Man: 10/10 câu chấm tay đúng giới tính người nghe; 168 trên 215 câu có nhãn được điền người nghe.
 
 ## Để builder tự quyết
 

@@ -718,9 +718,10 @@ class App(ttk.Frame):
 
         hint = ttk.Label(card, style="CardHint.TLabel", justify="left", text=(
             "large-v3 chính xác nhất cho tiếng Trung và tiếng Việt. Báo hết VRAM thì đổi "
-            "Compute type sang int8_float16 hoặc giảm Batch size. Nhạc nền to dễ làm Lọc "
-            "khoảng lặng bỏ sót lời thoại; Nghe lại đoạn bị lọc cho Whisper nghe lại những "
-            "quãng dài không ra chữ nào. Lọc câu rác bỏ những câu Whisper hay bịa ở đoạn "
+            "Compute type sang int8_float16 hoặc giảm Batch size. Whisper luôn nghe trọn "
+            "âm thanh: Lọc khoảng lặng chọn chỗ cắt và chỉ ra chỗ có lời để nghe lại nếu "
+            "Whisper bỏ sót; Nghe lại đoạn bị lọc cho Whisper nghe cả đoạn chỉ có nhạc. Nên "
+            "bật cả hai. Lọc câu rác bỏ những câu Whisper hay bịa ở đoạn "
             "nhạc nền, như lời kêu gọi đăng ký kênh. Tách giọng khỏi nhạc nền cho Whisper "
             "nghe bản chỉ còn giọng người: cần card NVIDIA, thêm chừng 1 phút cho mỗi 5 phút "
             "video, và không phải video nào cũng nghe tốt hơn nên mặc định tắt. Nhận dạng "
