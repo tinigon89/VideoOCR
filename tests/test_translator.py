@@ -501,3 +501,27 @@ class TestSpeakers:
             ["a", "b"], speakers=smap(["N1"], {"N1": "female"}))
         assert out == ["VI:a", "VI:b"]
         assert "nguoi_noi" not in sent_lines(fake_api.bodies[0])[1]
+
+
+class TestListeners:
+    def make(self):
+        from videoocr.speakers import Speaker, SpeakerMap
+        return SpeakerMap({"N1": Speaker("female", None, 5.0), "N2": Speaker("male", None, 5.0)},
+                          ["N1", "N2", "N1"], listeners=["N2", "N1", None])
+
+    def test_lines_carry_listener(self, fake_api):
+        GeminiTranslator(keys=["k1"]).translate(["Thank you.", "Sure.", "Hm."],
+                                                speakers=self.make())
+        lines = sent_lines(fake_api.bodies[0])
+        assert lines[0]["nguoi_nghe"] == "N2 (nam)" and lines[1]["nguoi_nghe"] == "N1 (nữ)"
+        assert "nguoi_nghe" not in lines[2]
+
+    def test_rules_explain_the_listener_field(self, fake_api):
+        GeminiTranslator(keys=["k1"]).translate(["a", "b", "c"], speakers=self.make())
+        assert '"nguoi_nghe"' in sent_prompt(fake_api.bodies[0])
+
+    def test_no_listener_field_without_listeners(self, fake_api):
+        from videoocr.speakers import Speaker, SpeakerMap
+        GeminiTranslator(keys=["k1"]).translate(
+            ["a"], speakers=SpeakerMap({"N1": Speaker("female", None, 1.0)}, ["N1"]))
+        assert "nguoi_nghe" not in sent_prompt(fake_api.bodies[0])

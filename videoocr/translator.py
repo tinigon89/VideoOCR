@@ -94,8 +94,15 @@ Mỗi dòng có trường "nguoi_noi" cho biết ai nói câu đó. Khi dịch:
 - Đại từ tự xưng phải hợp giới tính người nói: người nói nữ không tự xưng "anh".
 - Người nghe thường là người nói câu ngay trước hoặc ngay sau (khác người nói
   hiện tại). Gọi người nghe theo giới tính của người đó, đừng mặc định "anh".
-- Dòng không có "nguoi_noi" hoặc ghi "chưa rõ": đoán theo ngữ cảnh.
+{listener_rule}- Dòng không có "nguoi_noi" hoặc ghi "chưa rõ": đoán theo ngữ cảnh.
 - Nếu lời thoại cho thấy rõ nhãn sai thì tin lời thoại.
+"""
+
+# Chỉ thêm khi app đoán được người nghe cho ít nhất một câu.
+LISTENER_RULE = """- Trường "nguoi_nghe" (nếu có) là người app đoán đang được nói tới, dựa vào ai
+  nói ngay trước và ngay sau. Xưng hô với người nghe theo giới tính ghi ở đó, ví dụ
+  "Cảm ơn chị/cô/em" khi người nghe là nữ. Câu nói về người thứ ba hoặc nói với
+  nhiều người thì theo lời thoại.
 """
 
 # Chèn thêm yêu cầu riêng của người dùng. Đặt cuối phần quy tắc và nói rõ là
@@ -451,6 +458,10 @@ class SubtitleTranslation:
         speakers = getattr(self, "_speakers", None)
         return speakers.label_for(index) if speakers is not None else None
 
+    def _listener(self, index: int) -> str | None:
+        speakers = getattr(self, "_speakers", None)
+        return speakers.listener_label(index) if speakers is not None else None
+
     def _prompt(self, batch: list[tuple[int, str]],
                 context: list[tuple[str, str, str | None]]) -> str:
         lines = []
@@ -459,13 +470,18 @@ class SubtitleTranslation:
             label = self._label(index)
             if label:
                 line["nguoi_noi"] = label
+                listener = self._listener(index)
+                if listener:
+                    line["nguoi_nghe"] = listener
             lines.append(line)
         payload = json.dumps(lines, ensure_ascii=False)
         extra = EXTRA_TEMPLATE.format(instructions=self.instructions) if self.instructions else ""
         speakers = getattr(self, "_speakers", None)
         if speakers is not None and any(speakers.label_for(i) for i in range(len(speakers.cues))):
             roster = "\n".join("- " + row for row in speakers.roster())
-            who = SPEAKER_TEMPLATE.format(roster=roster)
+            rule = LISTENER_RULE if any(speakers.listener_label(i)
+                                        for i in range(len(speakers.cues))) else ""
+            who = SPEAKER_TEMPLATE.format(roster=roster, listener_rule=rule)
         else:
             who = ""
         if context:

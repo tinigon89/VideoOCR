@@ -421,3 +421,68 @@ def test_save_writes_null_hz_when_pitch_unknown(tmp_path):
     speakers.save_file(tmp_path / "p.speakers.json", smap, [Cue(0, 1, "a")])
     data = json.loads((tmp_path / "p.speakers.json").read_text(encoding="utf-8"))
     assert data["speakers"]["N1"] == {"gender": "unknown", "hz": None, "seconds": 0.4}
+
+
+# --- Người nghe: người khác nói ngay trước hoặc ngay sau ---
+
+def people(**genders):
+    return {name: Speaker(g, None, 10.0) for name, g in genders.items()}
+
+
+def line(start, end):
+    return Cue(start, end, "x")
+
+
+def test_listener_alternates_in_a_dialogue():
+    cues = [line(0, 2), line(2.3, 4), line(4.5, 6), line(6.2, 8)]
+    got = speakers.addressees(cues, ["N1", "N2", "N1", "N2"], people(N1="female", N2="male"))
+    assert got == ["N2", "N1", "N2", "N1"]
+
+
+def test_listener_skips_lines_by_the_same_speaker():
+    cues = [line(0, 2), line(2.2, 4), line(4.3, 6)]
+    got = speakers.addressees(cues, ["N1", "N1", "N2"], people(N1="female", N2="male"))
+    assert got == ["N2", "N2", "N1"]
+
+
+def test_monologue_has_no_listener():
+    cues = [line(0, 2), line(2.5, 4)]
+    assert speakers.addressees(cues, ["N1", "N1"], people(N1="female")) == [None, None]
+
+
+def test_reply_too_far_away_is_not_a_listener():
+    cues = [line(0, 2), line(30, 32)]
+    got = speakers.addressees(cues, ["N1", "N2"], people(N1="female", N2="male"))
+    assert got == [None, None]
+
+
+def test_unlabelled_line_has_no_listener_and_does_not_count():
+    cues = [line(0, 2), line(2.2, 3), line(3.2, 5)]
+    got = speakers.addressees(cues, ["N1", None, "N2"], people(N1="female", N2="male"))
+    assert got == ["N2", None, "N1"]
+
+
+def test_three_people_with_different_genders_is_unsure():
+    cues = [line(0, 2), line(2.2, 4), line(4.2, 6)]
+    got = speakers.addressees(cues, ["N2", "N1", "N3"],
+                              people(N1="female", N2="male", N3="female"))
+    assert got[1] is None
+
+
+def test_three_people_same_gender_picks_the_previous_speaker():
+    cues = [line(0, 2), line(2.2, 4), line(4.2, 6)]
+    got = speakers.addressees(cues, ["N2", "N1", "N3"],
+                              people(N1="female", N2="male", N3="male"))
+    assert got[1] == "N2"
+
+
+def test_listener_label_and_builders_fill_listeners(tmp_path):
+    rate = 16000
+    samples = np.concatenate([sine(210, 2), sine(110, 2)])
+    cues = [Cue(0.1, 1.9, "x"), Cue(2.1, 3.9, "y")]
+    smap = speakers.build_map(cues, [(0, 2, "A"), (2, 4, "B")], samples, rate)
+    assert smap.listener_label(0) == "N2 (nam)" and smap.listener_label(1) == "N1 (nữ)"
+    speakers.save_file(tmp_path / "p.speakers.json", smap, cues)
+    loaded = speakers.load_file(tmp_path / "p.speakers.json", cues)
+    assert loaded.listener_label(0) == "N2 (nam)"
+    assert SpeakerMap({"N1": Speaker("female", 1, 1.0)}, ["N1"]).listener_label(0) is None

@@ -229,6 +229,10 @@ người nói (giọng nam/nữ)** ở trang Nhận dạng giọng nói sửa ch
 - Khi dịch, AI thấy ai nói câu nào và được dặn chọn đại từ hợp giới tính người nói
   lẫn người nghe. Nhãn tự động có thể sai ở đoạn có nhạc hoặc câu rất ngắn, nên AI
   được dặn tin lời thoại khi hai bên mâu thuẫn. Ô **Hướng dẫn dịch** vẫn được ưu tiên hơn.
+- App còn đoán người đang được nói tới: người khác nói ngay trước hoặc ngay sau
+  (cách nhau không quá 5 giây). Câu đó được gửi kèm `"nguoi_nghe": "N2 (nam)"` để AI
+  gọi người nghe là "anh" hay "chị/cô" cho đúng. Ba người trở lên mà hai phía khác
+  giới thì app không đoán.
 - Khung Xem trước hiện nhãn mờ như `00:01 · N1 nữ` cạnh mốc giờ.
 - Chọn "Dịch bản .stt có sẵn" cũng dùng nhãn: có file nhãn thì dùng lại, chưa có thì
   app tách audio từ video để nhận người nói rồi mới dịch.

@@ -15,7 +15,7 @@ import importlib.util
 import json
 import os
 import wave
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Sequence
 
@@ -47,6 +47,10 @@ MIN_VOICED_FRAMES = 50
 
 # Câu không chồng lên lượt nói nào thì lấy lượt gần nhất trong khoảng này.
 NEAREST_SECONDS = 1.0
+
+# Im lặng lâu hơn chừng này giữa hai câu thì coi như hết cuộc trò chuyện: câu sau
+# không còn là lời đáp câu trước, nên không dùng để đoán người nghe.
+LISTENER_GAP = 5.0
 
 
 def pitch_values(samples: np.ndarray, rate: int) -> list[float]:
@@ -125,6 +129,13 @@ class SpeakerMap:
 
     speakers: dict[str, Speaker]
     cues: list[str | None]
+    # Người app đoán đang được nói tới ở từng câu (xem addressees). Không ghi ra file:
+    # đọc lại thì tính lại từ nhãn và mốc giờ.
+    listeners: list[str | None] = field(default_factory=list, compare=False)
+
+    def listener_label(self, i: int) -> str | None:
+        name = self.listeners[i] if 0 <= i < len(self.listeners) else None
+        return f"{name} ({self._gender_vi(name)})" if name in self.speakers else None
 
     def _gender_vi(self, name: str) -> str:
         return GENDER_VI.get(self.speakers[name].gender, GENDER_VI[UNKNOWN])
@@ -161,6 +172,43 @@ class SpeakerMap:
         return f"{len(names)} người ({inner})"
 
 
+def addressees(cues: Sequence[Cue], labels: Sequence[str | None],
+                speakers: dict[str, Speaker]) -> list[str | None]:
+    """Đoán người nghe của từng câu: người khác nói ngay trước hoặc ngay sau.
+
+    Bỏ qua các câu cùng người nói và câu không nhãn khi dò; dừng ở quãng im lặng dài
+    hơn LISTENER_GAP. Trước và sau là hai người khác giới thì không đoán (cảnh
+    nhiều người); cùng giới thì lấy người nói trước, vì câu thường đáp lời câu trước.
+    """
+    def other(i: int, step: int) -> str | None:
+        me = labels[i]
+        edge = cues[i].start if step < 0 else cues[i].end
+        j = i + step
+        while 0 <= j < len(cues):
+            gap = edge - cues[j].end if step < 0 else cues[j].start - edge
+            if gap > LISTENER_GAP:
+                return None
+            name = labels[j]
+            if name and name != me and name in speakers:
+                return name
+            edge = cues[j].start if step < 0 else cues[j].end
+            j += step
+        return None
+
+    result: list[str | None] = []
+    for i in range(min(len(cues), len(labels))):
+        if labels[i] not in speakers:
+            result.append(None)
+            continue
+        before, after = other(i, -1), other(i, 1)
+        if before and after and before != after:
+            same = speakers[before].gender == speakers[after].gender
+            result.append(before if same else None)
+        else:
+            result.append(before or after)
+    return result
+
+
 def build_map(cues: Sequence[Cue], turns: Sequence[Turn],
               samples: np.ndarray, rate: int) -> SpeakerMap:
     """Đổi lượt nói của pyannote thành N1, N2… kèm giới tính, và gán cho từng câu."""
@@ -183,7 +231,8 @@ def build_map(cues: Sequence[Cue], turns: Sequence[Turn],
         found[name] = Speaker(gender_of(values), hz, seconds)
 
     raw = assign(cues, ordered)
-    return SpeakerMap(found, [names[label] if label is not None else None for label in raw])
+    labels = [names[label] if label is not None else None for label in raw]
+    return SpeakerMap(found, labels, addressees(cues, labels, found))
 
 
 # --- File <video>.speakers.json (hợp đồng với trình phát, phiên bản 1) ---
@@ -264,7 +313,8 @@ def load_file(path: Path, cues: Sequence[Cue]) -> SpeakerMap | None:
                           name if name in found else None))
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return None
-    return SpeakerMap(found, _realign(saved, cues))
+    labels = _realign(saved, cues)
+    return SpeakerMap(found, labels, addressees(cues, labels, found))
 
 
 def preview_labels(video: Path, cues: Sequence[Cue]) -> list[str | None] | None:
