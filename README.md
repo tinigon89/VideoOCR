@@ -190,8 +190,8 @@ tiếng Việt. Đổi chế độ thì bảng đổi luôn hai cột trạng th
 | **Chữ Trung** | Ép kết quả về giản thể hoặc phồn thể. Whisper trả về lẫn lộn cả hai nên bước này khá cần. |
 | **Compute type** | `float16` cho GPU. Nếu báo hết VRAM thì đổi sang `int8_float16`. |
 | **Batch size** | Càng lớn càng nhanh nhưng càng tốn VRAM. 8 là vừa cho card 11 GB. |
-| **Lọc khoảng lặng (VAD)** | Bỏ qua đoạn không có tiếng nói. Nên để bật. |
-| **Nghe lại đoạn bị lọc** | Bộ lọc khoảng lặng hay tưởng lời thoại lẫn trong nhạc nền là nhạc, làm phụ đề hụt câu. Ô này cho Whisper nghe lại những quãng dài từ 6 giây trở lên chưa có chữ nào, cắt thành từng khúc 10 giây, và chỉ giữ câu nó nghe chắc chắn: câu bịa kiểu "字幕由 Amara.org 社群提供" hay "哼哼哼" lặp đi lặp lại bị bỏ. Tốn thêm vài giây mỗi video. Nên để bật. |
+| **Lọc khoảng lặng (VAD)** | Whisper nghe trọn âm thanh theo từng đoạn không quá 20 giây. Bộ lọc khoảng lặng chọn chỗ cắt vào quãng lặng để không cắt ngang câu, và đánh dấu đâu chắc chắn là lời nói; chỗ có lời mà Whisper bỏ sót thì được nghe lại. Tắt thì cắt đều mỗi 20 giây. Nên để bật. |
+| **Nghe lại đoạn bị lọc** | Bộ lọc khoảng lặng hay tưởng lời thoại lẫn trong nhạc nền là nhạc. Ô này cho Whisper nghe cả những đoạn bộ lọc cho là không có lời, và chỉ giữ câu nó nghe chắc chắn: câu bịa kiểu "Thank you." giữa đoạn nhạc, "字幕由 Amara.org 社群提供" hay "哼哼哼" lặp đi lặp lại bị bỏ. Tắt thì bỏ qua hẳn những đoạn đó, nhanh hơn chút nhưng dễ hụt câu. Nên để bật. |
 | **Tách giọng khỏi nhạc nền** | Mặc định tắt. Tách giọng người ra khỏi nhạc nền bằng model BS-RoFormer rồi mới cho Whisper nghe. Cần card NVIDIA và cài thêm thư viện, xem [Tách giọng khỏi nhạc nền](#tách-giọng-khỏi-nhạc-nền). |
 | **Nhận người nói (giọng nam/nữ)** | Mặc định bật. Nghe xem câu nào do ai nói, giọng nam hay nữ, rồi báo cho AI dịch để chọn xưng hô. Cần cài thêm bằng `setup_gpu.bat`, xem [Nhận người nói](#nhận-người-nói). Chưa cài thì tự bỏ qua. |
 | **Lưu cho trình phát (.speakers.json)** | Mặc định bật. Giữ file `<video>.speakers.json` cạnh phụ đề để trình phát (như MC3D Player) đọc phụ đề bằng giọng nam hay nữ. Tắt thì file chỉ dùng lúc dịch rồi bị xoá cùng `.stt`. |

@@ -32,62 +32,135 @@ def _is_oom(exc: BaseException) -> bool:
     return any(marker in message for marker in _OOM_MARKERS)
 
 
-# ----- nghe lại những quãng bộ lọc khoảng lặng (VAD) bỏ qua -----------------
-# VAD đoán đâu là tiếng nói rồi chỉ cho Whisper nghe những đoạn đó. Nhạc nền to
-# đè lên lời thoại (phim hoạt hình, clip có nhạc) làm nó bỏ sót cả phút thoại.
-# Nên sau lượt chính, quãng nào dài mà không ra chữ nào thì cho Whisper nghe lại
-# riêng quãng đó, không qua VAD, rồi lọc câu bịa.
+# ----- chia âm thanh thành từng đoạn cho Whisper ----------------------------
+# Bộ lọc khoảng lặng (VAD) hay bỏ sót lời thoại chìm trong nhạc nền to (phim
+# hoạt hình, cinematic). Nếu chỉ cho Whisper nghe phần VAD giữ lại, chế độ chạy
+# theo lô còn nối các khúc lời cách nhau cả phút vào chung một cửa sổ 30 giây,
+# Whisper nghe tiếng chắp vá nên rơi chữ ở chỗ nối và ra những khối một chữ.
+# Nên Whisper nghe trọn âm thanh, chia thành từng đoạn ngắn. VAD chỉ dùng để
+# chọn chỗ cắt (giữa quãng lặng, không cắt ngang câu) và để biết câu nào chắc
+# chắn là lời nói; câu ở chỗ VAD không nghe thấy gì thì lọc câu bịa.
+# Một đoạn Whisper thỉnh thoảng bỏ qua cả nửa đầu (gặp ở phim ngắn Trung có câu
+# mồi), nên chỗ nào VAD nghe thấy lời mà không ra chữ thì nghe lại riêng chỗ đó.
+# Các con số đo trên 7 video thử (cinematic, phim ngắn, phim lồng tiếng): đoạn
+# 20 giây hụt ít câu hơn 30, 15 hay 10 giây; đoạn chỉ có nhạc cắt 10 giây thì
+# bắt được lời bài hát thay vì bịa "Thank you.".
 
-GAP_MIN = 6.0              # giây không ra chữ nào thì coi là khoảng trống, nghe lại
-GAP_PAD = 0.3              # nới hai mép cho khỏi cụt chữ
-# Lọc câu bịa bằng chính độ tự tin của Whisper. Đo trên video hoạt hình có nhạc
-# nền: câu thật có avg_logprob -0,3 đến -0,8, câu bịa dưới -1,2; câu bịa ở đoạn
-# chỉ có nhạc có no_speech_prob trên 0,7.
+SAMPLE_RATE = 16000
+CLIP_LONGEST = 20.0        # đoạn có lời; cửa sổ của Whisper là 30
+CLIP_SHORTEST = 5.0        # đoạn ngắn hơn thì Whisper dễ bịa, cũng không cần cắt vụn thế
+QUIET_CLIP = 10.0          # đoạn VAD không nghe thấy lời: chỉ số tin cậy sát chỗ hơn
+RETRY_MIN = 1.5            # lời VAD nghe thấy mà hụt chữ từ chừng này giây thì nghe lại
+RETRY_PAD = 0.3            # nới hai mép chỗ nghe lại cho khỏi cụt chữ
+# Câu có ít nhất chừng này phần thời gian trùng lời VAD nghe thấy thì giữ luôn.
+SPEECH_SHARE = 0.3
+# Lọc câu bịa bằng chính độ tự tin của Whisper. Đo trên video hoạt hình và
+# cinematic có nhạc nền: câu thật có avg_logprob -0,05 đến -0,9, câu bịa dưới
+# -1,0. Chạy theo lô thì cả đoạn dùng chung một no_speech_prob, nên câu thật
+# chìm trong nhạc cũng có thể bị chấm 0,6-0,76; khi đó chỉ tin câu Whisper rất
+# chắc chữ (avg_logprob từ -0,3 trở lên). "Thank you." bịa ở đoạn nhạc: 0,82 và -0,93.
 NO_SPEECH_MAX = 0.6
 LOGPROB_MIN = -1.0
+CONFIDENT_LOGPROB = -0.3
 COMPRESSION_MAX = 2.4      # cao hơn là Whisper đang lặp một cụm chữ
-# Whisper bỏ qua quãng im quá chừng này giây trong một đoạn, chỗ hay bịa nhất.
-HALLUCINATION_SILENCE = 2.0
-# Chạy theo lô thì mỗi đoạn là một câu trả lời với một bộ chỉ số. Đoạn ngắn để
-# chỉ số phản ánh đúng chỗ đó - đoạn dài mở đầu bằng nhạc thì no_speech_prob cao
-# dù phía sau có lời thoại.
-CLIP_MAX = 10.0
 
 
-def find_gaps(spans: list[tuple[float, float]], duration: float,
-              minimum: float = GAP_MIN) -> list[tuple[float, float]]:
-    """Những quãng dài ít nhất ``minimum`` giây không nằm trong span nào."""
-    gaps: list[tuple[float, float]] = []
+def _silences(spans: list[tuple[float, float]], duration: float) -> list[tuple[float, float]]:
+    quiet: list[tuple[float, float]] = []
     cursor = 0.0
     for start, end in sorted(spans):
-        if start - cursor >= minimum:
-            gaps.append((cursor, start))
+        if start > cursor:
+            quiet.append((cursor, start))
         cursor = max(cursor, end)
-    if duration - cursor >= minimum:
-        gaps.append((cursor, duration))
-    return gaps
+    if duration > cursor:
+        quiet.append((cursor, duration))
+    return quiet
 
 
-def split_clips(gaps: list[tuple[float, float]], duration: float,
-                pad: float = GAP_PAD, longest: float = CLIP_MAX) -> list[tuple[float, float]]:
-    """Nới mép từng khoảng trống rồi cắt thành các đoạn không quá ``longest`` giây."""
-    clips: list[tuple[float, float]] = []
-    for start, end in gaps:
-        start, end = max(0.0, start - pad), min(duration, end + pad)
-        pieces = max(1, int(-(-(end - start) // longest)))      # làm tròn lên
-        step = (end - start) / pieces
-        clips += [(start + i * step, start + (i + 1) * step) for i in range(pieces)]
-    return clips
+def plan_clips(spans: list[tuple[float, float]], duration: float,
+               longest: float = CLIP_LONGEST, shortest: float = CLIP_SHORTEST
+               ) -> list[tuple[float, float]]:
+    """Phủ kín [0, duration] bằng các đoạn không quá ``longest`` giây.
+
+    Mỗi chỗ cắt nằm giữa quãng lặng rộng nhất trong tầm với. Không biết chỗ nào
+    có lời (``spans`` rỗng) thì cắt đều.
+    """
+    if duration <= 0:
+        return []
+    quiet = _silences(spans, duration) if spans else []
+    cuts = [0.0]
+    while duration - cuts[-1] > longest:
+        low = cuts[-1] + shortest
+        high = min(cuts[-1] + longest, duration - shortest)
+        best: tuple[float, float] | None = None
+        for start, end in quiet:
+            a, b = max(start, low), min(end, high)
+            if b > a and (best is None or b - a >= best[0]):
+                best = (b - a, (a + b) / 2)
+        cuts.append(round(best[1], 3) if best else high)
+    cuts.append(duration)
+    return list(zip(cuts, cuts[1:]))
 
 
-def keep_segment(segment) -> bool:
-    """Câu nghe lại ở khoảng trống có đáng tin không."""
+def _overlap(start: float, end: float, spans: list[tuple[float, float]]) -> float:
+    return sum(max(0.0, min(end, b) - max(start, a)) for a, b in spans)
+
+
+def _even(start: float, end: float, longest: float) -> list[tuple[float, float]]:
+    pieces = max(1, int(-(-(end - start) // longest)))          # làm tròn lên
+    step = (end - start) / pieces
+    return [(start + i * step, start + (i + 1) * step) for i in range(pieces)]
+
+
+def split_quiet(clips: list[tuple[float, float]], spans: list[tuple[float, float]],
+                longest: float = QUIET_CLIP) -> list[tuple[float, float]]:
+    """Cắt nhỏ những đoạn VAD không nghe thấy lời nào."""
+    out: list[tuple[float, float]] = []
+    for start, end in clips:
+        out += _even(start, end, longest) if _overlap(start, end, spans) == 0 else [(start, end)]
+    return out
+
+
+def missed_speech(spans: list[tuple[float, float]], words: list[Word],
+                  minimum: float = RETRY_MIN) -> list[tuple[float, float]]:
+    """Những quãng VAD nghe thấy lời mà không có chữ nào, dài từ ``minimum`` giây."""
+    words = sorted(words, key=lambda w: w.start)
+    holes: list[tuple[float, float]] = []
+    for start, end in spans:
+        cursor = start
+        for word in words:
+            if word.end <= cursor or word.start >= end:
+                continue
+            if word.start - cursor >= minimum:
+                holes.append((cursor, word.start))
+            cursor = max(cursor, word.end)
+        if end - cursor >= minimum:
+            holes.append((cursor, end))
+    return holes
+
+
+def looks_made_up(segment) -> bool:
+    """Câu Whisper nghe ra ở chỗ VAD không thấy lời: có phải câu bịa không."""
     text = (segment.text or "").strip()
-    return (bool(text)
-            and getattr(segment, "no_speech_prob", 0.0) <= NO_SPEECH_MAX
-            and getattr(segment, "avg_logprob", 0.0) >= LOGPROB_MIN
-            and getattr(segment, "compression_ratio", 1.0) <= COMPRESSION_MAX
-            and not cleaner.is_junk(text) and not cleaner.is_repetitive(text))
+    logprob = getattr(segment, "avg_logprob", 0.0)
+    return (not text
+            or cleaner.is_junk(text) or cleaner.is_repetitive(text)
+            or getattr(segment, "compression_ratio", 1.0) > COMPRESSION_MAX
+            or logprob < LOGPROB_MIN
+            or (getattr(segment, "no_speech_prob", 0.0) > NO_SPEECH_MAX
+                and logprob < CONFIDENT_LOGPROB))
+
+
+def load_audio(wav: Path):
+    from faster_whisper.audio import decode_audio
+    return decode_audio(str(wav), sampling_rate=SAMPLE_RATE)
+
+
+def speech_spans(audio) -> list[tuple[float, float]]:
+    """Những quãng VAD nghe thấy tiếng nói, tính bằng giây."""
+    from faster_whisper.vad import VadOptions, get_speech_timestamps
+    return [(s["start"] / SAMPLE_RATE, s["end"] / SAMPLE_RATE)
+            for s in get_speech_timestamps(audio, VadOptions())]
 
 
 class Transcriber:
@@ -191,15 +264,16 @@ class Transcriber:
             return language == "en"
         return True
 
-    def _run(self, wav: Path, language: str | None, initial_prompt: str | None):
-        """Gọi faster-whisper, ưu tiên chế độ batched cho nhanh."""
+    def _run(self, audio, clips: list[tuple[float, float]], language: str | None,
+             initial_prompt: str | None):
+        """Cho faster-whisper nghe từng đoạn riêng, ưu tiên chạy theo lô cho nhanh."""
         common = dict(
             language=language,
             task="transcribe",
             beam_size=self.beam_size,
             word_timestamps=True,
             initial_prompt=initial_prompt or None,
-            vad_filter=self.vad_filter,
+            vad_filter=False,
             # Tắt để model không lấy câu trước làm ngữ cảnh cho câu sau - đây
             # chính là nguồn gốc kiểu lặp vô tận ở những đoạn im lặng.
             condition_on_previous_text=False,
@@ -207,12 +281,15 @@ class Transcriber:
 
         if self._batched is not None:
             try:
-                return self._batched.transcribe(str(wav), batch_size=self.batch_size, **common)
+                return self._batched.transcribe(
+                    audio, batch_size=self.batch_size,
+                    clip_timestamps=[{"start": a, "end": b} for a, b in clips], **common)
             except TypeError:
                 # Tham số không khớp phiên bản - quay về đường tuần tự.
                 pass
 
-        return self._model.transcribe(str(wav), **common)
+        return self._model.transcribe(
+            audio, clip_timestamps=[t for clip in clips for t in clip], **common)
 
     def transcribe(
         self,
@@ -229,14 +306,33 @@ class Transcriber:
             self.load()
 
         try:
-            segments, info = self._run(wav, language, initial_prompt)
-            words = [w for _, _, _, ws in self._collect(segments, on_progress) for w in ws]
-            if self.vad_filter and self.gap_fill:
-                duration = float(getattr(info, "duration", 0) or 0)
-                used = getattr(info, "language", None) or language
-                words = sorted(words + self._fill_gaps(wav, words, duration, used,
-                                                       initial_prompt),
-                               key=lambda w: w.start)
+            audio = load_audio(wav)
+            spans = speech_spans(audio) if self.vad_filter else []
+            clips = plan_clips(spans, len(audio) / SAMPLE_RATE)
+            if self.vad_filter:
+                if self.gap_fill:
+                    clips = split_quiet(clips, spans)
+                else:
+                    clips = [(a, b) for a, b in clips if _overlap(a, b, spans) > 0]
+            if not clips:
+                return [], language
+            if language is None:
+                # Tự đoán trên cả đoạn đầu thì dễ trúng nhạc mở đầu; hàm này bỏ nhạc trước.
+                language = (self.detect_language(wav) or (None,))[0]
+
+            segments, info = self._run(audio, clips, language, initial_prompt)
+            words: list[Word] = []
+            for segment in segments:
+                if on_progress is not None:
+                    on_progress(float(segment.end))
+                length = max(float(segment.end) - float(segment.start), 0.01)
+                heard = bool(spans) and _overlap(segment.start, segment.end, spans) >= SPEECH_SHARE * length
+                if not heard and looks_made_up(segment):
+                    continue
+                words += self._words(segment)
+            used = getattr(info, "language", None) or language
+            if self.vad_filter:
+                words += self._hear_again(audio, missed_speech(spans, words), used)
         except (OutOfMemoryError, TranscriptionError):
             raise
         except Exception as exc:
@@ -247,65 +343,31 @@ class Transcriber:
                 ) from exc
             raise TranscriptionError(f"Lỗi khi nhận dạng {wav.name}: {exc}") from exc
 
-        detected = getattr(info, "language", None) or language
-        return words, detected
+        return sorted(words, key=lambda w: w.start), used
 
-    def _fill_gaps(self, wav: Path, words: list[Word], duration: float,
-                   language: str | None, initial_prompt: str | None) -> list[Word]:
-        """Nghe lại các khoảng trống dài, không qua VAD, chỉ giữ câu đáng tin."""
-        gaps = find_gaps([(w.start, w.end) for w in words], duration)
-        if not gaps:
+    def _hear_again(self, audio, holes: list[tuple[float, float]],
+                    language: str | None) -> list[Word]:
+        """Nghe lại riêng những chỗ có lời mà lượt chính không ra chữ.
+
+        Không dùng câu mồi: chính câu mồi có lúc làm Whisper bỏ qua nửa đoạn.
+        """
+        if not holes:
             return []
-        common = dict(language=language, task="transcribe", beam_size=self.beam_size,
-                      word_timestamps=True, initial_prompt=initial_prompt or None,
-                      vad_filter=False, condition_on_previous_text=False,
-                      hallucination_silence_threshold=HALLUCINATION_SILENCE)
-        clips = split_clips(gaps, duration)
-        segments = None
-        if self._batched is not None:
-            try:
-                segments, _ = self._batched.transcribe(
-                    str(wav), batch_size=self.batch_size,
-                    clip_timestamps=[{"start": a, "end": b} for a, b in clips], **common)
-            except TypeError:
-                segments = None          # bản cũ không nhận clip_timestamps
-        if segments is None:
-            segments, _ = self._model.transcribe(
-                str(wav), clip_timestamps=[t for clip in clips for t in clip], **common)
-
-        found: list[Word] = []
-        for segment in segments:
-            if not keep_segment(segment):
-                continue
-            for _start, _end, _text, segment_words in self._pieces(segment):
-                for word in segment_words:
-                    middle = (word.start + word.end) / 2
-                    # Chỉ lấy chữ nằm trong khoảng trống; phần nới mép đã có ở lượt chính.
-                    if any(start <= middle <= end for start, end in gaps):
-                        found.append(word)
-        return found
+        duration = len(audio) / SAMPLE_RATE
+        clips: list[tuple[float, float]] = []
+        for start, end in holes:
+            clips += _even(max(0.0, start - RETRY_PAD), min(duration, end + RETRY_PAD),
+                           CLIP_LONGEST)
+        segments, _ = self._run(audio, clips, language, None)
+        return [word for segment in segments if not looks_made_up(segment)
+                for word in self._words(segment)
+                if any(a <= (word.start + word.end) / 2 <= b for a, b in holes)]
 
     @staticmethod
-    def _pieces(segment) -> Iterator[tuple[float, float, str, list[Word]]]:
+    def _words(segment) -> list[Word]:
         text = (segment.text or "").strip()
         words = getattr(segment, "words", None)
         if words:
-            yield segment.start, segment.end, text, [
-                Word(start=w.start, end=w.end, text=w.word) for w in words]
-        elif text:
-            # Không có mốc thời gian từng từ thì lấy cả segment làm một đơn vị.
-            yield segment.start, segment.end, text, [
-                Word(start=segment.start, end=segment.end, text=text)]
-
-    @classmethod
-    def _collect(cls, segments: Iterator, on_progress: Callable[[float], None] | None
-                 ) -> Iterator[tuple[float, float, str, list[Word]]]:
-        """Duyệt generator segment: (đầu, cuối, chữ, các từ) của từng segment.
-
-        faster-whisper trả segment theo kiểu lười, nên vòng lặp này cũng chính
-        là nơi báo tiến trình ra ngoài.
-        """
-        for segment in segments:
-            yield from cls._pieces(segment)
-            if on_progress is not None:
-                on_progress(float(segment.end))
+            return [Word(start=w.start, end=w.end, text=w.word) for w in words]
+        # Không có mốc thời gian từng từ thì lấy cả segment làm một đơn vị.
+        return [Word(start=segment.start, end=segment.end, text=text)] if text else []
