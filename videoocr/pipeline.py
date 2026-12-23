@@ -68,7 +68,8 @@ class Event:
     # Kết quả phần dịch: "" chưa/không dịch, "done", "skipped", "failed".
     translated: str = ""
     # Bước đang chạy. Chế độ phụ đề: "transcribe" (nhận dạng, có thể kèm dịch)
-    # hoặc "translate" (chỉ dịch lại các .stt sẵn có). Chế độ văn bản thêm
+    # "translate" (chỉ dịch lại các .stt sẵn có) hoặc "speakers" (chỉ nhận
+    # người nói cho phụ đề có sẵn). Chế độ văn bản thêm
     # "txt", "edit", "summary", "docx" - giao diện dùng để sáng đúng bước.
     stage: str = "transcribe"
     # Chế độ của lượt chạy: "srt" hoặc "docx".
@@ -603,6 +604,163 @@ def _detect_speakers(
             shutil.rmtree(work, ignore_errors=True)
     emit(Event(kind="log", message=f"Người nói: {smap.describe()} · {_elapsed(started)}"))
     return smap
+
+
+@dataclass(frozen=True)
+class _SubtitleSource:
+    """Phụ đề có sẵn của một video: file cạnh video, hoặc một track nhúng trong video."""
+
+    target: Path                                      # file .speakers.json sẽ ghi
+    file: Path | None = None
+    track: "audio_mod.SubtitleTrack | None" = None
+
+    @property
+    def name(self) -> str:
+        if self.file is not None:
+            return self.file.name
+        language = f", {self.track.language}" if self.track.language else ""
+        return f"phụ đề nhúng số {self.track.place}{language}"
+
+
+def _is_vietnamese(language: str | None) -> bool:
+    return (language or "").lower().split("-")[0] in ("vi", "vie")
+
+
+def _side_subtitle(video: Path) -> Path | None:
+    """phim.srt, không có thì phim.<ngôn ngữ>.srt (ưu tiên tiếng Việt), rồi phim.stt."""
+    exact = video.with_suffix(".srt")
+    if has_subtitle(exact):
+        return exact
+    prefix = video.stem.lower() + "."
+    tagged = []
+    for path in video.parent.iterdir():
+        name = path.name.lower()
+        if name.startswith(prefix) and name.endswith(".srt"):
+            tag = name[len(prefix):-len(".srt")]
+            if speakers_mod.LANGUAGE_TAG.fullmatch(tag) and has_subtitle(path):
+                tagged.append((not _is_vietnamese(tag), name, path))
+    if tagged:
+        return min(tagged)[2]
+    source = stt_path_for(video)
+    return source if has_subtitle(source) else None
+
+
+def _subtitle_source(video: Path) -> _SubtitleSource | None:
+    """Phụ đề có sẵn để lấy mốc câu, None khi không có phụ đề dạng chữ nào.
+
+    Track nhúng: ưu tiên tiếng Việt, rồi track đầy đủ (không phải track "forced"
+    chỉ dịch vài câu tiếng nước ngoài), rồi theo thứ tự trong file.
+    """
+    side = _side_subtitle(video)
+    if side is not None:
+        return _SubtitleSource(speakers_mod.path_for(video), file=side)
+    tracks = [t for t in audio_mod.subtitle_tracks(video) if t.is_text]
+    if not tracks:
+        return None
+    track = min(tracks, key=lambda t: (not _is_vietnamese(t.language), t.forced, t.place))
+    return _SubtitleSource(
+        speakers_mod.path_for_track(video, track.place, track.language), track=track)
+
+
+def label_speakers(
+    settings: Settings,
+    emit: Emit = _noop,
+    cancel: threading.Event | None = None,
+    videos: list[Path] | None = None,
+) -> Summary:
+    """Chỉ nhận người nói cho phụ đề có sẵn rồi ghi .speakers.json cho trình phát.
+
+    Không nhận dạng lời nói, không dịch, không đụng vào file phụ đề. Hai ô nhận
+    người nói trong cài đặt không ảnh hưởng: gọi hàm này là đã muốn có file.
+    """
+    cancel = cancel or threading.Event()
+    summary = Summary()
+    started = time.monotonic()
+
+    root = Path(settings.input_dir).expanduser()
+    if not root.is_dir():
+        raise NotADirectoryError(f"Không tìm thấy thư mục: {root}")
+
+    todo: list[tuple[Path, _SubtitleSource]] = []
+    without: list[Path] = []
+    for video in _videos(root, settings, videos):
+        if cancel.is_set():
+            break
+        source = _subtitle_source(video)
+        if source is None:
+            without.append(video)
+        elif has_subtitle(source.target) and not settings.overwrite:
+            summary.skipped.append(video)
+        else:
+            todo.append((video, source))
+
+    emit(Event(kind="scan", total=len(todo), message=(
+        f"{len(todo)} video cần nhận người nói, {len(summary.skipped)} đã có file người nói, "
+        f"{len(without)} không có phụ đề dạng chữ.")))
+    for video in without:
+        emit(Event(kind="log", level="warn", message=(
+            f"Bỏ qua {video.name}: không có .srt, .stt hay phụ đề chữ nhúng trong phim.")))
+    summary.skipped.extend(without)
+
+    diarizer: speakers_mod.Diarizer | None = None
+    if todo and not cancel.is_set():
+        diarizer = _load_diarizer(replace(settings, speaker_detection=True), emit,
+                                  translating=True)
+        if diarizer is None:
+            emit(Event(kind="finished", level="error",
+                       message="Không nhận được người nói vì chưa nạp được pyannote."))
+            return summary
+
+    try:
+        for index, (video, source) in enumerate(todo, start=1):
+            if cancel.is_set():
+                break
+            emit(Event(kind="file_start", index=index, total=len(todo), path=video,
+                       message=video.name, stage="speakers"))
+            file_started = time.monotonic()
+            try:
+                smap, count = _label_one(diarizer, video, source)
+            except Exception as exc:
+                summary.failed.append((video, str(exc)))
+                emit(Event(kind="file_done", index=index, total=len(todo), path=video,
+                           level="error", stage="speakers", message=f"{video.name}: {exc}"))
+                continue
+            summary.done.append(video)
+            emit(Event(kind="file_done", index=index, total=len(todo), path=video,
+                       level="success", cues=count, stage="speakers", message=(
+                           f"{source.target.name} - {count} khối từ {source.name}, "
+                           f"{smap.describe()} · {_elapsed(file_started)}")))
+    finally:
+        if diarizer is not None:
+            diarizer.unload()
+
+    summary.cancelled = cancel.is_set()
+    emit(Event(kind="finished", level=_outcome_level(summary), message=(
+        f"{'Đã dừng' if summary.cancelled else 'Nhận người nói xong'}. "
+        f"Xong {len(summary.done)}, bỏ qua {len(summary.skipped)}, "
+        f"lỗi {len(summary.failed)}. Tổng thời gian {_elapsed(started)}.")))
+    return summary
+
+
+def _label_one(diarizer: "speakers_mod.Diarizer", video: Path,
+               source: _SubtitleSource) -> "tuple[speakers_mod.SpeakerMap, int]":
+    """Nhận người nói cho một video có sẵn phụ đề. Trả nhãn và số câu; lỗi thì ném ra."""
+    work = Path(tempfile.mkdtemp(prefix="videoocr_nguoinoi_"))
+    try:
+        file, track = source.file, None
+        if source.track is not None:
+            file = audio_mod.extract_subtitle(video, source.track, work / "phude.srt")
+            track = {"index": source.track.place, "language": source.track.language,
+                     "codec": source.track.codec}
+        # Chỉ cần mốc giờ, nên file bảng mã nào cũng dùng được.
+        cues = parse_srt(transcript.decode_text(file.read_bytes()))
+        if not cues:
+            raise ValueError(f"{source.name} không có câu nào")
+        smap = diarizer.detect(audio_mod.extract_audio(video, work / "audio.wav"), cues)
+        speakers_mod.save_file(source.target, smap, cues, track=track)
+        return smap, len(cues)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
 
 
 def _drop_speaker_file(video: Path, emit: Emit) -> None:

@@ -50,6 +50,9 @@ def build_parser() -> argparse.ArgumentParser:
                         help="Không nhận người nói (giọng nam/nữ)")
     parser.add_argument("--no-speaker-file", action="store_true",
                         help="Không giữ file .speakers.json cạnh phụ đề")
+    parser.add_argument("--speakers-only", action="store_true",
+                        help="Chỉ nhận người nói cho phụ đề có sẵn (.srt, .stt hoặc nhúng trong "
+                             "phim) và ghi .speakers.json; không nhận dạng, không dịch")
     parser.add_argument("--keep-junk", action="store_true", help="Không lọc câu rác")
     parser.add_argument("--prompt", help="Câu mồi cho model")
     parser.add_argument("--model-dir",
@@ -202,6 +205,8 @@ def main(argv: list[str] | None = None) -> int:
         def action(settings, emit, cancel):
             return pipeline.run_documents(settings, emit=emit, cancel=cancel,
                                           from_text=args.docx_from_txt)
+    elif args.speakers_only:
+        action = pipeline.label_speakers
     elif args.translate_only:
         action = pipeline.translate_existing
     else:

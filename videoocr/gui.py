@@ -121,6 +121,11 @@ def steps_for(mode: str, translate: bool, summary: bool,
             ("summary", "Tóm tắt ý chính", summary),
             ("docx", "Xuất file .docx", True),
         ]
+    if mode == "speakers":
+        return [
+            ("scan", "Tìm phụ đề có sẵn", True),
+            ("speakers", "Nhận người nói", True),
+        ]
     return [
         ("scan", "Quét thư mục", True),
         ("transcribe", "Đọc chữ trên hình" if source == "ocr" else "Nhận dạng lời nói", True),
@@ -494,7 +499,7 @@ class App(ttk.Frame):
             row=0, column=2, sticky="w", padx=(10, 0))
         self.ocr_region = ocr_mod.Region()
         checks = ttk.Frame(card, style="OnCard.TFrame")
-        checks.grid(row=2, column=0, columnspan=4, sticky="w", pady=(8, 0))
+        checks.grid(row=2, column=0, columnspan=3, sticky="w", pady=(8, 0))
         self.var_translate = tk.BooleanVar(value=False)
         ttk.Checkbutton(checks, text="Dịch sang tiếng Việt", variable=self.var_translate,
                         style="OnCard.TCheckbutton").grid(row=0, column=0, sticky="w")
@@ -505,7 +510,11 @@ class App(ttk.Frame):
         self.btn_translate = ttk.Button(card, text="Dịch các .stt đã có",
                                         command=self._translate_existing,
                                         style="CardRounded.TButton")
-        self.btn_translate.grid(row=0, column=3, sticky="e", padx=(12, 0))
+        self.btn_translate.grid(row=0, column=3, sticky="ew", padx=(12, 0))
+        self.btn_label = ttk.Button(card, text="Chỉ nhận người nói",
+                                    command=self._label_speakers,
+                                    style="CardRounded.TButton")
+        self.btn_label.grid(row=2, column=3, sticky="ew", padx=(12, 0), pady=(8, 0))
         self.lbl_advice_srt = ttk.Label(card, style="CardHint.TLabel", justify="left")
         self.lbl_advice_srt.grid(row=3, column=0, columnspan=4, sticky="ew", pady=(4, 0))
         self._wrap(self.lbl_advice_srt)
@@ -1872,7 +1881,8 @@ class App(ttk.Frame):
         self._refresh_advice()
 
     def _busy(self, busy: bool) -> None:
-        for button in (self.btn_start, self.btn_translate, self.btn_reedit, self.btn_merge):
+        for button in (self.btn_start, self.btn_translate, self.btn_label, self.btn_reedit,
+                       self.btn_merge):
             button.configure(state="disabled" if busy else "normal")
         self.btn_stop.configure(state="normal" if busy else "disabled")
 
@@ -1906,7 +1916,7 @@ class App(ttk.Frame):
         settings = self._collect_settings()
         settings.save()
         self.cancel.clear()
-        self.run_mode = mode
+        self.run_mode = "srt" if mode == "speakers" else mode
         self.bar_file["value"] = 0
         self._busy(True)
         self.var_status.set(status)
@@ -1941,6 +1951,15 @@ class App(ttk.Frame):
         if self._running() or not self._folder_ready() or not self._keys_ready("Dịch phụ đề"):
             return
         self._launch(pipeline.translate_existing, "Đang dịch…", "srt")
+
+    def _label_speakers(self) -> None:
+        """Lấy phụ đề có sẵn, chỉ nhận người nói. Không cần API key."""
+        if self._running() or not self._folder_ready():
+            return
+        if not self.speakers_installed:
+            messagebox.showinfo("Chưa cài thư viện", speakers_mod.INSTALL_HINT)
+            return
+        self._launch(pipeline.label_speakers, "Đang tìm phụ đề có sẵn…", "speakers")
 
     def _reedit_documents(self) -> None:
         if self._running() or not self._folder_ready() \
@@ -2158,6 +2177,8 @@ class App(ttk.Frame):
             elif docx:
                 self.var_status.set("AI đang biên tập…")
                 self._set_state(event.path, "docx", "Đang biên tập…", "running")
+            elif event.stage == "speakers":
+                self.var_status.set("Đang nhận người nói…")
             elif event.stage == "translate":
                 self.var_status.set("Đang dịch sang tiếng Việt…")
                 self._set_state(event.path, "srt", "Đang dịch…", "running")
@@ -2230,6 +2251,8 @@ class App(ttk.Frame):
 
     def _apply_file_done(self, event: pipeline.Event) -> None:
         """Chế độ phụ đề: đổ kết quả một file vào hai cột trạng thái."""
+        if event.stage == "speakers":
+            return  # chỉ thêm file người nói, phụ đề không đổi
         only_translating = event.stage == "translate"
 
         if event.level == "error":

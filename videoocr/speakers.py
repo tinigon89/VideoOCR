@@ -14,6 +14,7 @@ import gc
 import importlib.util
 import json
 import os
+import re
 import wave
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -34,6 +35,8 @@ INSTALL_HINT = "Chạy setup_gpu.bat để cài thư viện nhận người nói
 SUFFIX = ".speakers.json"
 MODEL_REPO = "Tinigon/pyannote-diarization-community-1"
 FILE_VERSION = 1
+# Thẻ ngôn ngữ trong tên file: vi, vie, pt-BR.
+LANGUAGE_TAG = re.compile(r"[A-Za-z]{2,3}(-[A-Za-z]{2,4})?")
 # Trình phát và app ghép theo số thứ tự câu khi mọi mốc lệch không quá chừng này.
 ALIGN_SECONDS = 0.5
 
@@ -241,7 +244,15 @@ def path_for(video: Path) -> Path:
     return video.with_name(video.stem + SUFFIX)
 
 
-def save_file(path: Path, smap: SpeakerMap, cues: Sequence[Cue], model: str = MODEL_REPO) -> None:
+def path_for_track(video: Path, place: int, language: str | None) -> Path:
+    """phim.mkv, track 2 tiếng Việt -> phim.track2.vie.speakers.json (cách MC3D đặt tên)."""
+    tag = f".{language}" if language and LANGUAGE_TAG.fullmatch(language) else ""
+    return video.with_name(f"{video.stem}.track{place}{tag}{SUFFIX}")
+
+
+def save_file(path: Path, smap: SpeakerMap, cues: Sequence[Cue], model: str = MODEL_REPO,
+              track: dict | None = None) -> None:
+    """``track``: track phụ đề nhúng mà các câu lấy từ đó (index, language, codec)."""
     data = {
         "version": FILE_VERSION,
         "generator": "VideoOCR",
@@ -252,6 +263,8 @@ def save_file(path: Path, smap: SpeakerMap, cues: Sequence[Cue], model: str = MO
                   "speaker": smap.cues[i] if i < len(smap.cues) else None}
                  for i, cue in enumerate(cues)],
     }
+    if track is not None:
+        data["track"] = track
     tmp = path.with_name(path.name + ".tmp")
     try:
         tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")

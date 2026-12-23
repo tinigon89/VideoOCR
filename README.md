@@ -273,6 +273,22 @@ Model là bản sao [Tinigon/pyannote-diarization-community-1](https://huggingfa
 của [pyannote/speaker-diarization-community-1](https://huggingface.co/pyannote/speaker-diarization-community-1),
 giấy phép CC-BY-4.0, công của nhóm [pyannote.audio](https://github.com/pyannote/pyannote-audio).
 
+#### Chỉ nhận người nói cho phụ đề có sẵn
+
+Phim đã có phụ đề rồi, chỉ thiếu file người nói cho trình phát: tích các phim đó trong
+bảng rồi bấm **"Chỉ nhận người nói"** (dòng lệnh: `--speakers-only`). App không nghe lại,
+không dịch, không cần API key và không sửa file phụ đề nào. Phụ đề được lấy theo thứ tự:
+
+1. `phim.srt`, không có thì `phim.vi.srt`, rồi `phim.<ngôn ngữ khác>.srt`;
+2. `phim.stt`;
+3. phụ đề dạng chữ nhúng trong phim (SRT, ASS, WebVTT, mov_text): ưu tiên track tiếng
+   Việt, không có thì track đầy đủ đầu tiên.
+
+Lấy từ file thì ghi `phim.speakers.json`. Lấy từ track nhúng thì ghi
+`phim.track2.vie.speakers.json` (track phụ đề thứ 2, tiếng Việt), đúng tên mà MC3D Player
+tìm cho track đó. Phim đã có file người nói thì bỏ qua, trừ khi tích **Làm lại cả video đã
+xong**. Phụ đề dạng hình (PGS của Blu-ray, VobSub của DVD) không dùng được.
+
 #### Định dạng .speakers.json (cho trình phát)
 
 Ô **Lưu cho trình phát** giữ file `<video>.speakers.json` cạnh `.srt` (ví dụ
@@ -304,6 +320,9 @@ chọn giọng nam hay nữ khi đọc phụ đề, thậm chí mỗi người m
 - `cues` xếp đúng thứ tự câu trong `.srt`: phần tử thứ i ứng với khối phụ đề thứ i.
   `speaker` là `null` khi không gán được người.
 - Tên `N1`, `N2`… chỉ có nghĩa trong một video, đánh số theo thứ tự xuất hiện.
+- `track` chỉ có khi câu lấy từ phụ đề nhúng, ví dụ
+  `{"index": 2, "language": "vie", "codec": "subrip"}`: số thứ tự track phụ đề (đếm từ 1,
+  tính cả track dạng hình), ngôn ngữ (`null` khi phim không ghi) và kiểu phụ đề.
 
 Cách trình phát nên dùng:
 
@@ -676,6 +695,9 @@ videoocr.bat "D:\Phim" --separate-vocals           REM tách giọng khỏi nh�
 videoocr.bat "D:\Phim" --translate --no-speakers   REM không nhận người nói
 videoocr.bat "D:\Phim" --translate --no-speaker-file   REM nhận người nói nhưng không giữ .speakers.json
 videoocr.bat "D:\Phim" --translate --ai local --ai-after-all   REM nghe hết rồi mới dịch
+
+REM Phim đã có phụ đề: chỉ nhận người nói, ghi .speakers.json
+videoocr.bat "D:\Phim" --speakers-only
 
 REM Đọc phụ đề in sẵn trên hình; vùng là trái,trên,rộng,cao theo tỉ lệ khung hình
 videoocr.bat "D:\Phim" --ocr --ocr-region 0.05,0.75,0.9,0.22 --translate

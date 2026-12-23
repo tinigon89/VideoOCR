@@ -59,3 +59,17 @@ def test_no_speakers_flag():
 def test_no_speaker_file_flag():
     settings = settings_for("--no-speaker-file")
     assert not settings.speaker_export and settings.speaker_detection
+
+
+def test_speakers_only_runs_label_speakers(monkeypatch, tmp_path):
+    monkeypatch.setenv("APPDATA", str(tmp_path / "appdata"))
+    called = []
+
+    def label(settings, emit, cancel):
+        called.append(settings.input_dir)
+        return cli.pipeline.Summary()
+
+    monkeypatch.setattr(cli.pipeline, "label_speakers", label)
+    monkeypatch.setattr(cli.pipeline, "run", lambda *a, **k: pytest.fail("không được nhận dạng"))
+    assert cli.main([str(tmp_path), "--speakers-only"]) == 0
+    assert called == [str(tmp_path)]

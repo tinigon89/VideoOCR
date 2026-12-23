@@ -86,7 +86,7 @@ def render_txt(lines: list[str]) -> str:
 # hoặc bảng mã Windows tiếng Việt (cp1258).
 
 
-def _decode(raw: bytes) -> str:
+def decode_text(raw: bytes) -> str:
     if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
         return raw.decode("utf-16")
     try:
@@ -121,7 +121,7 @@ def split_long(line: str, limit: int = MAX_LINE) -> list[str]:
 
 
 def read_txt(source: Path) -> list[str]:
-    text = _decode(source.read_bytes())
+    text = decode_text(source.read_bytes())
     lines: list[str] = []
     for line in text.splitlines():
         line = " ".join(line.split())
